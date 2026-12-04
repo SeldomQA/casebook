@@ -4,13 +4,14 @@ from contextlib import contextmanager
 import hashlib
 import io
 import os
+import re
 from pathlib import Path
 import tempfile
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from .contracts import AIError, endpoint, identifier, mapping, string, validate_shared
+from .contracts import AIError, endpoint, identifier, mapping, project_relative, string, validate_shared
 
 try:
     import fcntl
@@ -19,7 +20,7 @@ except ImportError:
 
 
 class SettingsStore:
-    editable = ("default_agent", "agents", "tools", "environments")
+    editable = ("default_agent", "agents", "tools", "environments", "requirements_dir")
 
     def __init__(self, root: Path):
         self.root = root.resolve()
@@ -50,7 +51,7 @@ class SettingsStore:
         raw, shared = self._read("ai.yaml")
         local_raw, local = self._read("ai-local.yaml")
         validate_shared(shared)
-        mapping(local, "Local configuration", ("agents", "entrypoints"))
+        mapping(local, "Local configuration", ("agents", "entrypoints", "credentials"))
         for key, item in mapping(local.get("agents", {}), "Local agents").items():
             identifier(key, "Agent ID")
             mapping(item, "Local Agent", ("executable",))
@@ -59,10 +60,21 @@ class SettingsStore:
                 raise AIError("invalid_config", "Local executable must be an absolute path.")
         for key, item in mapping(local.get("entrypoints", {}), "Local entrypoints").items():
             identifier(key, "Entrypoint ID")
-            mapping(item, "Local entrypoint", ("python", "target"))
+            mapping(item, "Local entrypoint", ("python", "target", "expected_tests"))
             if not Path(string(item.get("python"), "Python executable")).is_absolute():
                 raise AIError("invalid_config", "Python executable must be an absolute path.")
             string(item.get("target"), "Test target")
+            targets = item.get("expected_tests", [])
+            if not isinstance(targets, list) or len(targets) > 200:
+                raise AIError("invalid_config", "Expected tests must be a list of test names.")
+            for target in targets:
+                string(target, "Expected test name")
+            if len(set(targets)) != len(targets):
+                raise AIError("invalid_config", "Expected test names must be distinct.")
+        for key, reference in mapping(local.get("credentials", {}), "Local credentials").items():
+            identifier(key, "Credential ID")
+            if not isinstance(reference, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", reference):
+                raise AIError("invalid_config", "A credential must reference an environment variable.")
         revision = hashlib.sha256(hashlib.sha256(raw).digest() + hashlib.sha256(local_raw).digest()).hexdigest()
         return shared, local, revision, bool(raw)
 
@@ -78,10 +90,18 @@ class SettingsStore:
             environments[key] = {"base_url": entry["base_url"]}
         return {"revision": revision, "configured": configured,
                 "default_agent": shared.get("default_agent"),
+                "requirements_dir": shared.get("requirements_dir"),
                 "agents": shared.get("agents", {}), "tools": shared.get("tools", {}),
                 "environments": environments,
                 "local_agents": list(local.get("agents", {})),
                 "local_entrypoints": list(local.get("entrypoints", {}))}
+
+    def requirements_directory(self, value):
+        relative = project_relative(value, "Requirements directory")
+        directory = self.root / relative
+        if directory.resolve() != directory or not directory.is_dir() or relative.parts[0] in (".git", ".casebook"):
+            raise AIError("invalid_context", "Choose an existing requirements directory inside the project.")
+        return relative
 
     @contextmanager
     def lock(self):
@@ -117,7 +137,16 @@ class SettingsStore:
                                 entries[entry_id] = original
                             original.update(update)
                         else:
+                            if field == "tools" and isinstance(entry, dict) and entry.get("kind") == "http":
+                                previous = entries.get(entry_id, {})
+                                if "operations" not in entry and "operations" in previous:
+                                    entry = {**entry, "operations": previous["operations"]}
                             entries[entry_id] = entry
+                elif field == "requirements_dir":
+                    if value is None:
+                        shared.pop(field, None)
+                    else:
+                        shared[field] = self.requirements_directory(value).as_posix()
                 else:
                     shared[field] = value
             shared.setdefault("version", 1)

@@ -38,6 +38,7 @@ const ZH_TRANSLATIONS = {
   "Pass": "通过", "Fail": "失败", "Block": "阻塞", "Defer": "延期", "Edit": "编辑", "Auto": "自动化",
   "Preconditions": "前置条件", "Steps": "步骤", "Expected Results": "预期结果", "Execution": "执行信息",
   "Execution status": "执行状态", "Mark": "标记", "Describe what should be updated": "描述需要更新的内容",
+  "AI execution": "AI 执行", "AI execution for {id}": "AI 执行 {id}",
   "Save review": "保存评审", "Actual Result": "实际结果",
   "Actual result observed during execution": "记录执行过程中观察到的实际结果", "Notes": "备注",
   "Execution notes": "执行备注", "Defects": "缺陷", "Bug links or defect IDs, one per line": "缺陷链接或缺陷 ID，每行一个",
@@ -1138,6 +1139,9 @@ function renderExecutionActions(caseId, currentStatus) {
           <option value="${status}"${currentStatus === status ? " selected" : ""}>${label}</option>
         `).join("")}
       </select>
+      ${state.currentRun?.run.status === "in_progress" ? `
+        <button class="outline-button case-ai-action" type="button" data-ai-case="${escapeAttr(caseId)}"
+          aria-label="${escapeAttr(t("AI execution for {id}", { id: caseId }))}">${t("AI execution")}</button>` : ""}
     </div>`;
 }
 
@@ -1183,10 +1187,7 @@ function renderExecutionDetails(caseItem) {
           </div>
           ${renderScreenshotList(screenshots)}
         </div>
-        <div class="ai-actions">
-          <button class="outline-button execution-save-button" type="button" data-save-execution="1" data-case-id="${escapeAttr(caseItem.id)}"${state.currentRun ? "" : " disabled"}>${t("Save execution")}</button>
-          <button class="outline-button" type="button" data-ai-case="${escapeAttr(caseItem.id)}">${state.language === "zh-CN" ? "AI 执行" : "AI execution"}</button>
-        </div>
+        <button class="outline-button execution-save-button" type="button" data-save-execution="1" data-case-id="${escapeAttr(caseItem.id)}"${state.currentRun ? "" : " disabled"}>${t("Save execution")}</button>
       </div>
     </section>`;
 }

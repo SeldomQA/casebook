@@ -191,6 +191,7 @@ class TestRunStore:
         scope: list[str] | None = None,
         expected_result: Any = _UNSET,
         require_in_progress: bool = False,
+        screenshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Update one case execution result inside a test plan."""
         with self._lock:
@@ -246,6 +247,8 @@ class TestRunStore:
                 next_result["defects"] = self._normalize_defects(defects)
             if tester is not None:
                 next_result["tester"] = str(tester).strip()
+            if screenshot is not None:
+                next_result["screenshots"].extend(self._normalize_screenshots([{**screenshot, "uploaded_at": now}]))
 
             results[key] = next_result
             run = data.setdefault("run", {})
@@ -688,6 +691,7 @@ class TestRunStore:
                 "size": int(item.get("size") or 0),
                 "path": str(item.get("path") or ""),
                 "uploaded_at": str(item.get("uploaded_at") or ""),
+                **({"source": "ai_browser"} if item.get("source") == "ai_browser" else {}),
             })
         return normalized
 

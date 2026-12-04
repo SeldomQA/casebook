@@ -1,0 +1,123 @@
+"""Serve bounded browser actions to an Agent over a task-local MCP channel."""
+
+import json
+import os
+from pathlib import Path
+from shutil import which
+from urllib.parse import urlsplit
+
+from .contracts import AIError, string
+from .http_tools import loopback
+from .probes import run_command
+from .stdio_bridge import dispatch, main
+
+
+def browser_target(value):
+    value = string(value, "Browser target")
+    try:
+        url = urlsplit(value)
+        address = url.hostname, url.port
+    except ValueError:
+        raise AIError("invalid_browser_target", "The browser target is invalid.") from None
+    if (not address[0] or url.username is not None or url.password is not None or "\\" in value
+            or any(char.isspace() for char in value)
+            or not (url.scheme == "https" or url.scheme == "http" and loopback(address[0]))):
+        raise AIError("invalid_browser_target", "Use an HTTPS browser target or a local loopback HTTP target.")
+    return value
+
+
+ACTIONS = ("open", "observe", "click", "double_click", "hover", "fill", "press", "reload")
+ELEMENT_ACTIONS = ("click", "double_click", "hover", "fill", "press")
+KEYS = {"Enter", "Escape", "Tab", "Space", "Backspace", "Delete", "ArrowUp", "ArrowDown"}
+
+
+def ego_path():
+    return which(os.environ.get("EGO_BROWSER_BIN", "ego-browser"))
+
+
+def run_ego(directory, action, **arguments):
+    executable = ego_path()
+    if executable is None:
+        raise AIError("browser_missing", "ego-browser is unavailable. Start Casebook with ego-browser on PATH.")
+    script = Path(__file__).with_name("ego_step.js").read_text(encoding="utf-8")
+    args = {"directory": str(directory), "action": action, **arguments}
+    code, output = run_command(
+        [executable, "nodejs", "-e", "const request = " + json.dumps(args) + ";\n" + script],
+        directory, 30, limit=128 * 1024,
+    )
+    marker = "CASEBOOK_EGO_RESULT "
+    reply = next((line[len(marker):] for line in reversed(output.splitlines()) if line.startswith(marker)), None)
+    if not reply:
+        detail = next((line.strip() for line in output.splitlines() if "Error:" in line), "")
+        raise AIError("browser_failed", detail[:240] or "ego lite did not return a browser result.")
+    result = json.loads(reply)
+    if code or "error" in result:
+        raise AIError("browser_failed", result.get("error") or "ego lite could not complete the action.")
+    return result
+
+
+class BrowserSession:
+    def __init__(self):
+        self.actions = 0
+        self.observations = []
+
+    def step(self, directory, args):
+        action = args.get("action")
+        if set(args) - {"action", "selector", "value"} or action not in ACTIONS:
+            raise ValueError("Choose a supported browser action.")
+        if action in ELEMENT_ACTIONS:
+            if self.actions >= 60:
+                raise ValueError("The browser action limit was reached.")
+            selector = args.get("selector")
+            if not isinstance(selector, str) or not selector or len(selector) > 500:
+                raise ValueError("Provide a short selector for a visible page element.")
+            if action in ("fill", "press"):
+                value = args.get("value")
+                if not isinstance(value, str) or len(value) > 1000 or action == "press" and value not in KEYS:
+                    raise ValueError("Provide text or an allowed key.")
+            (directory / "browser-evidence.json").unlink(missing_ok=True)
+            result = run_ego(directory, action, selector=selector, value=args.get("value"))
+            self.actions += 1
+            return result
+
+        capture = self.actions > 0
+        if capture and len(self.observations) >= 24:
+            raise ValueError("The browser observation limit was reached.")
+        (directory / "browser-evidence.json").unlink(missing_ok=True)
+        state = run_ego(directory, action, capture=capture)
+        if not self.observations or capture:
+            self.observations.append(state)
+        if capture:
+            screenshot = directory / "browser-screenshot.png"
+            if not screenshot.is_file() or not 0 < screenshot.stat().st_size <= 4 * 1024 * 1024:
+                raise ValueError("The browser screenshot is missing or exceeds the evidence size limit.")
+            (directory / "browser-evidence.json").write_text(json.dumps({
+                "observed": True, "source": "ego-lite", "interaction_count": self.actions,
+                "observations": self.observations,
+            }), encoding="utf-8")
+        return state
+
+    def dispatch(self, method, params, directory):
+        if method == "tools/list":
+            return {"tools": [{"name": "browser_step", "description": (
+                "Operate the approved page in ego lite with its current browser session. Open and observe return real UI state. "
+                "Use a selector for element actions; value is text for fill or a key for press. "
+                "Observe after mutations to collect screenshot and state evidence."),
+                "inputSchema": {"type": "object", "properties": {
+                    "action": {"type": "string", "enum": list(ACTIONS)},
+                    "selector": {"type": "string"}, "value": {"type": "string"},
+                }, "required": ["action"], "additionalProperties": False}}]}
+        if method == "tools/call":
+            if params.get("name") != "browser_step" or not isinstance(params.get("arguments"), dict):
+                raise ValueError("Invalid browser tool call.")
+            try:
+                result = self.step(directory, params["arguments"])
+                return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]}
+            except Exception as exc:
+                message = str(exc).partition("\n")[0][:250] or "The browser action failed."
+                return {"isError": True, "content": [{"type": "text", "text": message}]}
+        return dispatch(method, params, directory)
+
+
+if __name__ == "__main__":
+    main(BrowserSession().dispatch)

@@ -3337,6 +3337,14 @@ body.sidebar-collapsed .app-shell {
   min-width: 0;
 }
 
+.case-actions .case-ai-action {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 @container case-list-card (max-width: 980px) {
   .case-table-head> :nth-child(7) {
     text-align: left;
@@ -3684,6 +3692,31 @@ body.sidebar-collapsed .sidebar-tools {
   overflow-wrap: anywhere;
 }
 
+.ai-agent-connection {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 10px;
+  color: #627b9b;
+  font-size: 12px;
+}
+
+.ai-agent-connection::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #99acc4;
+}
+
+.ai-agent-connection[data-state="available"]::before {
+  background: #4aa88d;
+}
+
+.ai-agent-connection[data-state="unavailable"]::before {
+  background: #c95a65;
+}
+
 .ai-settings-item>div:first-child {
   min-width: 0;
 }
@@ -3767,4 +3800,12 @@ body.sidebar-collapsed .sidebar-tools {
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.ai-case-evidence-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-block: 8px;
+  border: 1px solid var(--line-soft);
 }

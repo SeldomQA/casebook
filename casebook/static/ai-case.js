@@ -64,16 +64,35 @@
     const heading = document.createElement("h3");
     heading.textContent = current.preview.title;
     card.append(heading);
-    if (current.preview.tool_id) {
-      paragraph(card, text("Registered tool: ", "已登记工具：") + current.preview.tool_id);
+    if (current.preview.browser_url) {
+      paragraph(card, text("Browser target: ", "浏览器目标：") + current.preview.browser_url);
+      paragraph(card, text("ego lite uses your current browser session.", "ego lite 将复用当前浏览器的登录态。"));
+      if (current.preview.browser_requires_empty) {
+        paragraph(card, text("This case needs an empty test list before it can run.", "此用例执行前要求测试列表为空。"));
+      }
+      if (!current.preview.browser_available) {
+        paragraph(card, text("Start Casebook with ego-browser on PATH to run this case.",
+          "启动 Casebook 时需确保可以找到 ego-browser 命令。"));
+      }
+    } else if (current.preview.tool_id) {
+      paragraph(card, text("Registered tool: ", "已登记工具：") + [current.preview.tool_id, current.preview.operation_id].filter(Boolean).join(" / "));
     } else {
       paragraph(card, text("No tool is mapped to this case. Codex can identify missing evidence.",
         "此用例尚未关联执行工具。Codex 可说明缺少哪些验证证据。"));
+    }
+    if (current.preview.effect === "write") {
+      paragraph(card, text("This operation changes data in the registered test environment.",
+        "此操作会修改已登记测试环境中的数据。"));
     }
     paragraph(card, text("Business context sent to Codex", "发送给 Codex 的业务资料"));
     for (const doc of current.preview.context) paragraph(card, doc.path);
     if (!current.preview.context.length) paragraph(card, text("No linked documents", "暂无关联文档"));
     content.append(card);
+    const launch = () => control(text("Run with Codex", "使用 Codex 执行"), async () => {
+      const started = await post(current, "start", { selection: current.selection, inputs: current.preview.inputs });
+      show(current, started);
+    }, true).disabled = !current.preview.codex_available || !current.preview.in_progress
+      || !!(current.preview.browser_url && !current.preview.browser_available);
     if (record?.state === "running") {
       status.textContent = text("Codex is working…", "Codex 正在处理…");
       poll = setTimeout(async () => {
@@ -99,6 +118,13 @@
       paragraph(result, candidate.actual_result);
       for (const check of candidate.checks) paragraph(result, check.index + ". " + check.observation);
       if (record.evidence) {
+        if (record.evidence.screenshot_id) {
+          const screenshot = document.createElement("img");
+          screenshot.src = "/api/ai/cases/screenshots/" + encodeURIComponent(record.evidence.screenshot_id);
+          screenshot.alt = text("Browser evidence screenshot", "浏览器执行截图");
+          screenshot.className = "ai-case-evidence-image";
+          result.append(screenshot);
+        }
         const evidence = document.createElement("details");
         const summary = document.createElement("summary");
         summary.textContent = text("Tool evidence", "工具证据");
@@ -121,6 +147,7 @@
       control(text("Reject", "拒绝候选"), () => review(false));
       control(text("Accept and save", "接受并写入计划"), () => review(true), true)
         .disabled = !current.preview.in_progress;
+      if (current.preview.browser_url && !record.evidence) launch();
       return;
     }
     if (record?.state === "error") status.textContent = record.error;
@@ -129,10 +156,7 @@
       paragraph(card, text("Codex was not found. Install the CLI or set CODEX_BIN.",
         "未找到 Codex。请安装 CLI 或设置 CODEX_BIN。"));
     }
-    control(text("Run with Codex", "使用 Codex 执行"), async () => {
-      const started = await post(current, "start", { selection: current.selection, inputs: current.preview.inputs });
-      show(current, started);
-    }, true).disabled = !current.preview.codex_available || !current.preview.in_progress;
+    launch();
   }
 
   byId("caseRows").addEventListener("click", async event => {

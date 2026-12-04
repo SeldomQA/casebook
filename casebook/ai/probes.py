@@ -11,28 +11,37 @@ import time
 from .contracts import AIError, ProbeResult
 
 
-def run_command(argv, cwd, timeout, limit=128 * 1024, *, stdin=None, env=None, cancelled=lambda: False):
+def run_command(argv, cwd, timeout, limit=128 * 1024, *, stdin=None, env=None, cancelled=lambda: False, on_stdout=None, pass_fds=()):
     deadline = time.monotonic() + timeout
     with subprocess.Popen(argv, cwd=cwd, stdin=stdin or subprocess.DEVNULL, env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, start_new_session=True) as process:
+                          stderr=subprocess.PIPE if on_stdout else subprocess.STDOUT, start_new_session=True,
+                          pass_fds=pass_fds) as process:
         try:
             with selectors.DefaultSelector() as selector:
-                selector.register(process.stdout, selectors.EVENT_READ)
+                selector.register(process.stdout, selectors.EVENT_READ, True)
+                if process.stderr:
+                    selector.register(process.stderr, selectors.EVENT_READ, False)
                 output = bytearray()
-                while True:
+                received = 0
+                while selector.get_map():
                     remaining = deadline - time.monotonic()
                     if cancelled():
                         raise AIError("cancelled", "The command was cancelled.")
                     if remaining <= 0:
                         raise AIError("timeout", "The local command timed out.")
-                    if not selector.select(min(remaining, .2)):
-                        continue
-                    chunk = os.read(process.stdout.fileno(), 8192)
-                    if not chunk:
-                        break
-                    output.extend(chunk)
-                    if len(output) > limit:
-                        raise AIError("output_limit", "The local command exceeded the output limit.")
+                    for stream, _ in selector.select(min(remaining, .2)):
+                        chunk = os.read(stream.fd, 8192)
+                        if not chunk:
+                            selector.unregister(stream.fileobj)
+                            continue
+                        received += len(chunk)
+                        if received > limit:
+                            raise AIError("output_limit", "The local command exceeded the output limit.")
+                        # With an observer, keep stderr for classification and stream stdout separately.
+                        if stream.data and on_stdout:
+                            on_stdout(chunk)
+                        else:
+                            output.extend(chunk)
             while process.poll() is None:
                 if cancelled():
                     raise AIError("cancelled", "The command was cancelled.")

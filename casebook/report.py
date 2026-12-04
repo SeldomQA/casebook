@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from base64 import b64encode
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -101,6 +102,7 @@ def build_report_data(run_data: dict[str, Any], project_root: Path) -> dict[str,
         case_scope,
         case_snapshots if has_v2_snapshots else None,
     )
+    _embed_browser_screenshots(case_records, project_root.resolve(), str(run.get("id") or ""))
     stats = _build_stats(case_records)
     failed_cases = [
         record for record in case_records if record.status == "failed"]
@@ -871,7 +873,7 @@ def _execution_detail_row(record: CaseRecord, index: int, language: str = "en") 
           {_detail_item(t("Notes"), _html(record.notes or "--"))}
           {_detail_item(t("Actual Result"), _html(record.actual_result or "--"))}
           {_detail_item(t("Defects"), _defects_html(record.defects))}
-          {_detail_item(t("Screenshots"), _screenshots_text(record.screenshots))}
+          {_detail_item(t("Screenshots"), _screenshots_text(record.screenshots, embed=True))}
           {_detail_item(t("Executed At"), _html(record.executed_at or "--"))}
         </div>
       </article>
@@ -927,8 +929,32 @@ def _normalize_screenshots(value: Any) -> list[dict[str, Any]]:
             continue
         screenshot_id = str(item.get("id") or "").strip()
         if screenshot_id:
-            screenshots.append(item)
+            screenshots.append({key: entry for key, entry in item.items() if key != "embedded_png"})
     return screenshots
+
+
+def _embed_browser_screenshots(records: list[CaseRecord], root: Path, run_id: str) -> None:
+    if not run_id or Path(run_id).name != run_id or run_id in (".", ".."):
+        return
+    directory = root / "test-runs" / "screenshots" / run_id
+    remaining = 24 * 1024 * 1024
+    for record in records:
+        for item in record.screenshots:
+            name = str(item.get("stored_name") or "")
+            if item.get("source") != "ai_browser" or Path(name).name != name or not name.endswith(".png"):
+                continue
+            path = directory / name
+            try:
+                if path.resolve() != path or not path.is_file():
+                    continue
+                limit = min(4 * 1024 * 1024, remaining)
+                with path.open("rb") as file:
+                    raw = file.read(limit + 1)
+                if 0 < len(raw) <= limit and raw.startswith(b"\x89PNG\r\n\x1a\n"):
+                    item["embedded_png"] = b64encode(raw).decode("ascii")
+                    remaining -= len(raw)
+            except OSError:
+                continue
 
 
 def _defects_html(defects: list[str]) -> str:
@@ -945,14 +971,18 @@ def _defects_html(defects: list[str]) -> str:
     return "<br>".join(items)
 
 
-def _screenshots_text(screenshots: list[dict[str, Any]]) -> str:
-    """Render screenshot names without assuming report-relative image paths."""
+def _screenshots_text(screenshots: list[dict[str, Any]], embed: bool = False) -> str:
+    """Render screenshot names and optionally include verified browser attachments."""
     if not screenshots:
         return "-"
-    return "<br>".join(
-        _html(str(item.get("name") or item.get("stored_name") or item.get("id") or "Screenshot"))
-        for item in screenshots
-    )
+    lines = []
+    for item in screenshots:
+        label = _html(str(item.get("name") or item.get("stored_name") or item.get("id") or "Screenshot"))
+        png = item.get("embedded_png")
+        if embed and png:
+            label += f'<br><img src="data:image/png;base64,{png}" alt="{label}" loading="lazy" style="max-width:100%">'
+        lines.append(label)
+    return "<br>".join(lines)
 
 
 def _legend(rows: list[dict[str, Any]]) -> str:

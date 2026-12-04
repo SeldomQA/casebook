@@ -1,4 +1,4 @@
-"""Local settings and explicit capability checks."""
+"""Local settings and capability checks."""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
@@ -6,35 +6,20 @@ from datetime import datetime, timezone
 import json
 import re
 import hmac
-import ipaddress
 import secrets
 from threading import Lock
 import time
-from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, send_file
 
 from .config import SettingsStore
 from .contracts import AIError, ProbeResult, endpoint, mapping
-from .probes import probe_agent, runner_entry
+from .probes import runner_entry
+from .adapters import AGENTS
 from .diagnostics import Diagnostics
 from .case_execution import CaseExecution
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-def loopback(host):
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+from .http_tools import http_operation, loopback
 
 
 def probe_tool(root, tool, shared, local, mode):
@@ -54,42 +39,6 @@ def probe_tool(root, tool, shared, local, mode):
     return ProbeResult(result["state"], result["code"])
 
 
-def http_operation(address, inspect_only=False, include_body=False):
-    allowed = loopback(urlsplit(address).hostname)
-    if inspect_only:
-        return allowed
-    if not allowed:
-        return {"ok": False, "state": "unknown", "code": "loopback_required"}
-    # Use an IP literal rather than resolving a name for local probes.
-    target = urlsplit(address)
-    if target.hostname == "localhost":
-        netloc = "127.0.0.1" + (f":{target.port}" if target.port else "")
-        address = target._replace(netloc=netloc).geturl()
-
-    def observe(response, status):
-        result = {"ok": 200 <= status < 300, "state": "available" if status < 300 else "unavailable",
-                  "code": f"http_{status}", "http_status": status}
-        if include_body:
-            result["observed"] = True
-            if response.headers.get_content_type() == "application/json":
-                # The registered fixture should provide a small JSON response.
-                chunk = response.read1(4097)
-                if len(chunk) <= 4096:
-                    try:
-                        result["json"] = json.loads(chunk)
-                    except (ValueError, UnicodeError):
-                        pass
-        return result
-    try:
-        with build_opener(ProxyHandler({}), NoRedirect()).open(address, timeout=3) as response:
-            return observe(response, response.status)
-    except HTTPError as exc:
-        with exc:
-            return observe(exc, exc.code)
-    except (OSError, URLError):
-        return {"ok": False, "state": "unavailable", "code": "target_unreachable"}
-
-
 def create_blueprint(root, cases, runs, broker):
     api = Blueprint("ai_settings", __name__)
     store = SettingsStore(root)
@@ -98,10 +47,47 @@ def create_blueprint(root, cases, runs, broker):
     case_lock = Lock()
     token = secrets.token_urlsafe(32)
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="casebook-ai")
+    connection_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="casebook-connection")
     lock = Lock()
     checks = {}
     latest = {}
+    connections = {}
     ttl = 300
+
+    def connection(key=None):
+        shared, local, _, _ = store.read()
+        key = key or shared.get("default_agent")
+        if key is None:
+            return None
+        entry = shared.get("agents", {}).get(key)
+        if entry is None:
+            raise AIError("entry_missing", "The configured Agent does not exist.", 404)
+        if not entry.get("enabled", True):
+            return ProbeResult("disabled", "disabled")
+        override = local.get("agents", {}).get(key, {})
+        identity = (entry["adapter"], override.get("executable"))
+        with lock:
+            now = time.monotonic()
+            for item, (future, started) in tuple(connections.items()):
+                if future.done() and now - started > (120 if future.result().state == "available" else 45):
+                    del connections[item]
+            if identity in connections:
+                future, _ = connections[identity]
+                if future.done():
+                    return future.result()
+            elif sum(not future.done() for future, _ in connections.values()) < 2:
+                future = connection_pool.submit(AGENTS[entry["adapter"]].connect, store.root, entry, override)
+                connections[identity] = future, now
+            return ProbeResult("checking", "checking")
+
+    def check_default_connection():
+        try:
+            connection()
+        except (AIError, OSError):
+            # A local configuration error is shown in settings; it must not stop the workbench.
+            pass
+
+    check_default_connection()
 
     @api.before_request
     def authorize():
@@ -138,18 +124,27 @@ def create_blueprint(root, cases, runs, broker):
     @api.put("/api/ai/settings")
     def update():
         payload = mapping(request.get_json(silent=True), "Request", ("revision", "changes"))
-        return jsonify(**store.update(payload.get("revision"), payload.get("changes")), token=token)
+        config = store.update(payload.get("revision"), payload.get("changes"))
+        if "default_agent" in payload["changes"] or "agents" in payload["changes"]:
+            check_default_connection()
+        return jsonify(**config, token=token)
+
+    @api.post("/api/agents/<key>/connection")
+    def agent_connection(key):
+        return jsonify(asdict(connection(key)))
 
     def describe(group):
         config = store.public()
         with lock:
             recorded = dict(latest)
+        verified = diagnostics.verified(config["revision"], "agent_id" if group == "agents" else "tool_id")
         return jsonify(items={
-            key: {**entry, "probe": {
+            key: {**entry, "verified": verified.get(key), "probe": {
                 mode: {k: v for k, v in result.items() if k != "expires"} for mode in ("static", "connectivity")
                 if (result := recorded.get((group, key, mode)))
                 and result["revision"] == config["revision"] and result["expires"] > time.monotonic()
-            }, **({"authentication": "not_checked", "tool_execution": "not_checked",
+            }, **({"authentication": "verified" if key in verified else "not_checked",
+                   "tool_execution": "verified" if key in verified else "not_checked",
                    "executable_source": "local_override" if key in config["local_agents"] else "path"}
                   if group == "agents" else {})}
             for key, entry in config[group].items()
@@ -176,7 +171,7 @@ def create_blueprint(root, cases, runs, broker):
 
         def check():
             try:
-                result = (probe_agent(store.root, entry, local.get("agents", {}).get(key, {}))
+                result = (AGENTS[entry["adapter"]].probe(store.root, entry, local.get("agents", {}).get(key, {}))
                           if group == "agents" else probe_tool(store.root, entry, shared, local, mode))
             except AIError as exc:
                 result = ProbeResult("unavailable", exc.code)
@@ -232,7 +227,11 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.get("/api/ai/diagnostics/<job_id>")
     def diagnostic_status(job_id):
-        return jsonify(diagnostics.get(job_id))
+        record = diagnostics.get(job_id)
+        if record["state"] in ("queued", "running", "cancelling"):
+            diagnostics.mark_interrupted(job_id)
+            record = diagnostics.get(job_id)
+        return jsonify(record)
 
     @api.post("/api/ai/diagnostics/<job_id>/cancel")
     def cancel_diagnostic(job_id):
@@ -243,17 +242,46 @@ def create_blueprint(root, cases, runs, broker):
         supplied = request.headers.get("Authorization", "")
         if not supplied.startswith("Bearer "):
             raise AIError("unauthorized", "A diagnostic token is required.", 403)
-        return jsonify(diagnostics.call(job_id, supplied.removeprefix("Bearer ")))
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            raise AIError("invalid_request", "The bridge expects a JSON object.")
+        return jsonify(diagnostics.call(job_id, supplied.removeprefix("Bearer "), payload))
 
     @api.get("/api/ai/diagnostics/<job_id>/events")
     def diagnostic_events(job_id):
         cursor = request.headers.get("Last-Event-ID", request.args.get("after", "0"))
         if not re.fullmatch(r"[0-9]{1,18}", cursor):
             raise AIError("invalid_cursor", "Invalid event cursor.")
-        events = diagnostics.get(job_id)["events"]
-        body = "".join(f"id: {event['seq']}\ndata: {json.dumps(event)}\n\n"
-                       for event in events if event["seq"] > int(cursor))
-        return Response(body or ": no new events\n\n", mimetype="text/event-stream")
+        diagnostics.get(job_id, after=int(cursor))
+
+        def stream():
+            position = int(cursor)
+            expires = time.monotonic() + 25
+            yield ": connected\n\n"
+            while time.monotonic() < expires:
+                record = diagnostics.get(job_id, after=position)
+                for event in record["events"]:
+                    position = event["seq"]
+                    yield f"id: {position}\ndata: {json.dumps(event)}\n\n"
+                if record["state"] not in ("queued", "running", "cancelling"):
+                    yield "event: complete\ndata: {}\n\n"
+                    return
+                time.sleep(.25)
+            yield ": reconnect\n\n"
+
+        return Response(stream(), mimetype="text/event-stream", headers={"X-Accel-Buffering": "no"})
+
+    @api.get("/api/ai/diagnostics/<job_id>/artifacts/<artifact_id>")
+    def diagnostic_artifact(job_id, artifact_id):
+        record = diagnostics.get(job_id)
+        files = {"manifest": "manifest.json", "receipt": "receipt.json"}
+        if artifact_id not in record.get("artifact_ids", []) or artifact_id not in files:
+            raise AIError("artifact_missing", "Diagnostic artifact not found.", 404)
+        directory = store.path("diagnostics") / record["id"]
+        path = directory / files[artifact_id]
+        if directory.is_symlink() or path.is_symlink() or not path.is_file():
+            raise AIError("artifact_missing", "Diagnostic artifact not found.", 404)
+        return send_file(path, mimetype="application/json", as_attachment=True, conditional=False)
 
     @api.post("/api/ai/cases/preview")
     def preview_case():
@@ -285,5 +313,9 @@ def create_blueprint(root, cases, runs, broker):
         if body["accept"]:
             broker.publish({"type": "test_run", "action": "result_updated", **selection})
         return jsonify(record)
+
+    @api.get("/api/ai/cases/screenshots/<screenshot_id>")
+    def browser_screenshot(screenshot_id):
+        return send_file(case_execution.screenshot_path(screenshot_id), mimetype="image/png", max_age=0)
 
     return api

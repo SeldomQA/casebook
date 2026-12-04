@@ -1,6 +1,7 @@
 """Configuration and capability contracts for local AI integrations."""
 
 from dataclasses import dataclass
+from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
@@ -39,9 +40,19 @@ def string(value, label):
     return value
 
 
+def project_relative(value, label):
+    value = string(value, label)
+    path = Path(value)
+    if path.is_absolute() or not path.parts or ".." in path.parts or "\\" in value:
+        raise AIError("invalid_context", f"{label} must be a path inside the project.")
+    return path
+
+
 def validate_shared(data):
     mapping(data, "Configuration", ("version", "default_agent", "agents", "tools",
-                                     "contexts", "environments", "execution"))
+                                     "contexts", "environments", "execution", "requirements_dir"))
+    if data.get("requirements_dir") is not None:
+        project_relative(data["requirements_dir"], "Requirements directory")
     if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
         raise AIError("invalid_config", "Unsupported configuration version.")
     agents = mapping(data.get("agents", {}), "agents")
@@ -62,11 +73,14 @@ def validate_shared(data):
         kind = mapping(entry, f"Tool {key}").get("kind")
         common = ("label", "enabled", "kind")
         if kind == "http":
-            validate_entry(entry, (*common, "environment_ref", "health_path"), f"Tool {key}")
+            validate_entry(entry, (*common, "environment_ref", "health_path", "operations"), f"Tool {key}")
             environment = identifier(entry.get("environment_ref"), "Environment reference")
             if environment not in environments:
                 raise AIError("invalid_reference", "The tool environment does not exist.")
             endpoint(environments[environment], entry.get("health_path"))
+            from .operations import parse_operation
+            for name, operation in mapping(entry.get("operations", {}), "HTTP operations").items():
+                parse_operation(name, operation, environments[environment])
         elif kind == "runner":
             validate_entry(entry, (*common, "entrypoint_ref"), f"Tool {key}")
             identifier(entry.get("entrypoint_ref"), "Runner entrypoint")

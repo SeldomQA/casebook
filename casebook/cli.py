@@ -374,13 +374,18 @@ app.add_typer(ai_app, name="ai")
 
 
 @ai_app.command("tool-call")
-def ai_tool_call() -> None:
+def ai_tool_call(
+    tool_id: str = "",
+    operation_id: str = "",
+    input_file: Annotated[Path | None, typer.Option("--input-file")] = None,
+    call_id: Annotated[str | None, typer.Option("--call-id")] = None,
+) -> None:
     """Invoke the tool authorized for the current diagnostic."""
     import json
     from .ai.bridge import call_registered_operation
 
     try:
-        typer.echo(json.dumps(call_registered_operation()))
+        typer.echo(json.dumps(call_registered_operation(tool_id, operation_id, input_file, call_id)))
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
