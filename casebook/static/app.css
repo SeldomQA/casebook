@@ -3486,3 +3486,285 @@ body.sidebar-collapsed .app-shell {
     align-self: stretch;
   }
 }
+
+.sidebar-tools {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line-soft);
+  background: #f8fafd;
+}
+
+.sidebar-tool-button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #526e93;
+  text-align: left;
+}
+
+.sidebar-tool-button:hover {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.sidebar-tool-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+body.sidebar-collapsed .sidebar-tools {
+  visibility: hidden;
+}
+
+/* Agent settings follow the project drawer shown in the prototype. */
+.ai-settings-drawer {
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(640px, 100vw);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  transform: none;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  outline: none;
+  background: #f4f7fc;
+  color: var(--text);
+}
+
+.ai-settings-drawer[open] {
+  display: flex;
+}
+
+.ai-settings-drawer:not([open]) {
+  display: none;
+}
+
+.ai-settings-drawer::backdrop {
+  background: rgba(25, 43, 69, .28);
+}
+
+.ai-settings-header {
+  flex: 0 0 auto;
+  gap: 16px;
+  padding: 24px;
+  background: var(--surface);
+}
+
+.ai-settings-header h2 {
+  margin: 6px 0;
+  color: #2f527c;
+  font-size: 22px;
+}
+
+.ai-settings-header p {
+  margin: 0;
+  color: #627d9f;
+  font-size: 13px;
+}
+
+#aiSettingsSection {
+  color: #657e9e;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+
+.ai-settings-header .drawer-close-button {
+  border: 1px solid var(--primary-border);
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+
+.ai-settings-header .drawer-close-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.ai-settings-body {
+  gap: 16px;
+  min-height: 0;
+  padding: 20px 24px 24px;
+  background: transparent;
+}
+
+.ai-settings-body [hidden] {
+  display: none !important;
+}
+
+#aiSettingsStatus {
+  margin: 0;
+  padding: 12px 15px;
+  border: 1px solid var(--primary-border);
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: #395f8d;
+  overflow-wrap: anywhere;
+}
+
+#aiSettingsStatus:empty {
+  display: none;
+}
+
+#aiSettingsList {
+  display: grid;
+  gap: 16px;
+}
+
+.ai-settings-card {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.ai-settings-card-header,
+.ai-settings-item,
+.ai-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ai-settings-card-header {
+  margin-bottom: 12px;
+}
+
+.ai-settings-card h3,
+.ai-settings-card summary {
+  margin: 0;
+  color: #315679;
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.ai-settings-card summary {
+  cursor: pointer;
+}
+
+.ai-settings-card details {
+  margin-top: 12px;
+}
+
+.ai-settings-card details summary {
+  margin-bottom: 8px;
+}
+
+.ai-settings-card p {
+  margin: 3px 0;
+  color: #627b9b;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ai-settings-item {
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.ai-settings-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+
+.ai-settings-item strong {
+  color: #3b6088;
+  overflow-wrap: anywhere;
+}
+
+.ai-settings-item>div:first-child {
+  min-width: 0;
+}
+
+.ai-settings-body label {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  color: #476a91;
+}
+
+.ai-settings-body label:has(input[type="checkbox"]) {
+  display: flex;
+}
+
+.ai-settings-body input:not([type="checkbox"]),
+.ai-settings-body select {
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--primary-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: #355a81;
+}
+
+.ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-settings-card .outline-button {
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.ai-diagnostic-card[open]>summary {
+  margin-bottom: 10px;
+}
+
+.ai-settings-footer {
+  flex: 0 0 auto;
+  padding: 14px 24px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.ai-settings-footer p {
+  margin: 0;
+  color: #627d9f;
+  font-size: 12px;
+}
+
+.ai-settings-footer .primary-button {
+  flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+
+  .ai-settings-header,
+  .ai-settings-body,
+  .ai-settings-footer {
+    padding-inline: 16px;
+  }
+
+  .ai-settings-card {
+    padding: 14px;
+  }
+}
+
+#aiCaseContent {
+  display: grid;
+  gap: 14px;
+}
+
+#aiCaseContent pre {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

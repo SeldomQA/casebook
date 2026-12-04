@@ -1,0 +1,143 @@
+"""Project AI settings and machine-local overrides."""
+
+from contextlib import contextmanager
+import hashlib
+import io
+import os
+from pathlib import Path
+import tempfile
+
+from ruamel.yaml import YAML
+from ruamel.yaml.error import YAMLError
+
+from .contracts import AIError, endpoint, identifier, mapping, string, validate_shared
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+
+
+class SettingsStore:
+    editable = ("default_agent", "agents", "tools", "environments")
+
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.directory = self.root / ".casebook"
+
+    def path(self, name):
+        path = self.directory / name
+        if self.directory.is_symlink() or path.is_symlink():
+            raise AIError("unsafe_path", "AI settings cannot use symbolic links.")
+        return path
+
+    def _read(self, name):
+        path = self.path(name)
+        try:
+            with path.open("rb") as file:
+                raw = file.read(256 * 1024 + 1)
+        except FileNotFoundError:
+            return b"", {}
+        if len(raw) > 256 * 1024:
+            raise AIError("invalid_config", f"{name} exceeds the size limit.")
+        try:
+            data = YAML(typ="rt").load(raw) if raw else {}
+        except (YAMLError, UnicodeError, ValueError):
+            raise AIError("invalid_config", f"{name} contains invalid YAML.") from None
+        return raw, mapping(data, name)
+
+    def read(self):
+        raw, shared = self._read("ai.yaml")
+        local_raw, local = self._read("ai-local.yaml")
+        validate_shared(shared)
+        mapping(local, "Local configuration", ("agents", "entrypoints"))
+        for key, item in mapping(local.get("agents", {}), "Local agents").items():
+            identifier(key, "Agent ID")
+            mapping(item, "Local Agent", ("executable",))
+            executable = string(item.get("executable"), "Executable")
+            if not Path(executable).is_absolute():
+                raise AIError("invalid_config", "Local executable must be an absolute path.")
+        for key, item in mapping(local.get("entrypoints", {}), "Local entrypoints").items():
+            identifier(key, "Entrypoint ID")
+            mapping(item, "Local entrypoint", ("python", "target"))
+            if not Path(string(item.get("python"), "Python executable")).is_absolute():
+                raise AIError("invalid_config", "Python executable must be an absolute path.")
+            string(item.get("target"), "Test target")
+        revision = hashlib.sha256(hashlib.sha256(raw).digest() + hashlib.sha256(local_raw).digest()).hexdigest()
+        return shared, local, revision, bool(raw)
+
+    def public(self):
+        shared, local, revision, configured = self.read()
+        environments = {}
+        for key, entry in shared.get("environments", {}).items():
+            try:
+                endpoint(entry, None)
+            except AIError:
+                # A base URL from an unrelated environment may contain credentials.
+                continue
+            environments[key] = {"base_url": entry["base_url"]}
+        return {"revision": revision, "configured": configured,
+                "default_agent": shared.get("default_agent"),
+                "agents": shared.get("agents", {}), "tools": shared.get("tools", {}),
+                "environments": environments,
+                "local_agents": list(local.get("agents", {})),
+                "local_entrypoints": list(local.get("entrypoints", {}))}
+
+    @contextmanager
+    def lock(self):
+        if fcntl is None:
+            raise AIError("unsupported_platform", "Local AI settings writes require a POSIX host.", 501)
+        path = self.path("ai-settings.lock")
+        self.directory.mkdir(exist_ok=True)
+        with path.open("a") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise AIError("config_conflict", "Another settings change is in progress.", 409) from None
+            yield
+
+    def update(self, revision, changes):
+        mapping(changes, "Settings update", self.editable)
+        with self.lock():
+            shared, _, current, _ = self.read()
+            if revision != current:
+                raise AIError("config_conflict", "Settings changed. Reload before saving.", 409)
+            for field, value in changes.items():
+                if field in ("agents", "tools", "environments"):
+                    entries = shared.setdefault(field, {})
+                    for entry_id, entry in mapping(value, field).items():
+                        identifier(entry_id, "Entry ID")
+                        if entry is None:
+                            entries.pop(entry_id, None)
+                        elif field == "environments":
+                            update = mapping(entry, "Environment update", ("base_url",))
+                            endpoint(update, None)
+                            original = mapping(entries.get(entry_id, {}), "Environment")
+                            if entry_id not in entries:
+                                entries[entry_id] = original
+                            original.update(update)
+                        else:
+                            entries[entry_id] = entry
+                else:
+                    shared[field] = value
+            shared.setdefault("version", 1)
+            validate_shared(shared)
+            output = io.StringIO()
+            YAML(typ="rt").dump(shared, output)
+            self._write(output.getvalue())
+            return self.public()
+
+    def _write(self, content):
+        if len(content.encode("utf-8")) > 256 * 1024:
+            raise AIError("invalid_config", "Settings exceed the size limit.")
+        path = self.path("ai.yaml")
+        fd, name = tempfile.mkstemp(dir=self.directory, prefix=".ai-")
+        temp = Path(name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)

@@ -1,0 +1,173 @@
+(() => {
+  const byId = id => document.getElementById(id);
+  const dialog = byId("aiCaseDialog");
+  const content = byId("aiCaseContent");
+  const actions = byId("aiCaseActions");
+  const status = byId("aiCaseStatus");
+  const text = (en, zh) => state.language === "zh-CN" ? zh : en;
+  let view;
+  let trigger;
+  let poll;
+
+  function paragraph(parent, value) {
+    const node = document.createElement("p");
+    node.textContent = value;
+    parent.append(node);
+  }
+
+  function control(label, action, primary = false) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = primary ? "primary-button" : "outline-button";
+    button.textContent = label;
+    button.onclick = async () => {
+      const controls = [...actions.querySelectorAll("button")];
+      controls.forEach(item => { item.disabled = true; });
+      try {
+        await action();
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        controls.forEach(item => { item.disabled = false; });
+      }
+    };
+    actions.append(button);
+    return button;
+  }
+
+  async function post(current, operation, body) {
+    const response = await fetch("/api/ai/cases/" + operation, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Casebook-AI-Token": current.token },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+    return data;
+  }
+
+  async function preview(current) {
+    const data = await post(current, "preview", current.selection);
+    if (view !== current) return;
+    current.preview = data;
+    show(current, data.record);
+  }
+
+  function show(current, record) {
+    if (view !== current) return;
+    clearTimeout(poll);
+    content.replaceChildren();
+    actions.replaceChildren();
+    status.textContent = "";
+    const card = document.createElement("section");
+    card.className = "ai-settings-card";
+    const heading = document.createElement("h3");
+    heading.textContent = current.preview.title;
+    card.append(heading);
+    if (current.preview.tool_id) {
+      paragraph(card, text("Registered tool: ", "已登记工具：") + current.preview.tool_id);
+    } else {
+      paragraph(card, text("No tool is mapped to this case. Codex can identify missing evidence.",
+        "此用例尚未关联执行工具。Codex 可说明缺少哪些验证证据。"));
+    }
+    paragraph(card, text("Business context sent to Codex", "发送给 Codex 的业务资料"));
+    for (const doc of current.preview.context) paragraph(card, doc.path);
+    if (!current.preview.context.length) paragraph(card, text("No linked documents", "暂无关联文档"));
+    content.append(card);
+    if (record?.state === "running") {
+      status.textContent = text("Codex is working…", "Codex 正在处理…");
+      poll = setTimeout(async () => {
+        try {
+          const data = await post(current, "status", current.selection);
+          show(current, data.record);
+        } catch (error) {
+          if (view === current) status.textContent = error.message;
+        }
+      }, 850);
+      return;
+    }
+    if (record?.state === "candidate") {
+      const result = document.createElement("section");
+      result.className = "ai-settings-card";
+      const candidate = record.candidate;
+      const labels = {
+        passed: text("Passed", "通过"), failed: text("Failed", "失败"), blocked: text("Blocked", "阻塞"),
+      };
+      const outcome = document.createElement("h3");
+      outcome.textContent = text("Candidate · ", "候选结果 · ") + labels[candidate.status];
+      result.append(outcome);
+      paragraph(result, candidate.actual_result);
+      for (const check of candidate.checks) paragraph(result, check.index + ". " + check.observation);
+      if (record.evidence) {
+        const evidence = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = text("Tool evidence", "工具证据");
+        const payload = document.createElement("pre");
+        payload.textContent = JSON.stringify(record.evidence, null, 2);
+        evidence.append(summary, payload);
+        result.append(evidence);
+      }
+      content.append(result);
+      const review = async accept => {
+        await post(current, "review", { selection: current.selection, id: record.id, accept });
+        if (accept && state.currentRunId === current.selection.run_id) {
+          state.currentRun = await api("/api/test-runs/" + encodeURIComponent(state.currentRunId));
+          renderExecutionPanel();
+          renderFilters();
+          renderCaseRows();
+        }
+        await preview(current);
+      };
+      control(text("Reject", "拒绝候选"), () => review(false));
+      control(text("Accept and save", "接受并写入计划"), () => review(true), true)
+        .disabled = !current.preview.in_progress;
+      return;
+    }
+    if (record?.state === "error") status.textContent = record.error;
+    if (record?.state === "accepted") status.textContent = text("Candidate accepted.", "候选结果已写入计划。");
+    if (!current.preview.codex_available) {
+      paragraph(card, text("Codex was not found. Install the CLI or set CODEX_BIN.",
+        "未找到 Codex。请安装 CLI 或设置 CODEX_BIN。"));
+    }
+    control(text("Run with Codex", "使用 Codex 执行"), async () => {
+      const started = await post(current, "start", { selection: current.selection, inputs: current.preview.inputs });
+      show(current, started);
+    }, true).disabled = !current.preview.codex_available || !current.preview.in_progress;
+  }
+
+  byId("caseRows").addEventListener("click", async event => {
+    const button = event.target.closest("[data-ai-case]");
+    if (!button) return;
+    event.stopImmediatePropagation();
+    if (!state.currentRunId || !state.currentData) return;
+    trigger = button;
+    const current = { selection: {
+      run_id: state.currentRunId, file_path: state.currentData.path, case_id: button.dataset.aiCase,
+    } };
+    view = current;
+    content.replaceChildren();
+    actions.replaceChildren();
+    byId("aiCaseTitle").textContent = text("AI execution", "AI 执行");
+    byId("aiCaseClose").setAttribute("aria-label", text("Close", "关闭"));
+    status.textContent = text("Preparing case…", "正在准备执行资料…");
+    dialog.showModal();
+    try {
+      const response = await fetch("/api/ai/settings");
+      const settings = await response.json();
+      if (!response.ok) throw new Error(settings.error);
+      current.token = settings.token;
+      await preview(current);
+    } catch (error) {
+      if (view === current) status.textContent = error.message;
+    }
+  }, true);
+
+  byId("aiCaseClose").onclick = () => dialog.close();
+  dialog.addEventListener("close", () => {
+    clearTimeout(poll);
+    view = undefined;
+    const replacement = [...byId("caseRows").querySelectorAll("[data-ai-case]")]
+      .find(button => button.dataset.aiCase === trigger?.dataset.aiCase);
+    (replacement || trigger)?.focus();
+  });
+})();

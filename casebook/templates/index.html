@@ -53,6 +53,13 @@
           <p class="scan-dirs" id="scanDirs">Loading...</p>
         </div>
         <nav class="tree-panel" id="treePanel"></nav>
+        <div class="sidebar-tools">
+          <button class="sidebar-tool-button" id="aiSettingsOpen" type="button" aria-haspopup="dialog"
+            aria-controls="aiSettingsDialog">
+            <span id="aiSettingsOpenLabel">Agent &amp; execution tools</span>
+            <span aria-hidden="true">⌘</span>
+          </button>
+        </div>
       </section>
       <div class="sidebar-resizer" id="sidebarResizer" role="separator" aria-label="Resize sidebar"
         aria-orientation="vertical" tabindex="0"></div>
@@ -305,7 +312,48 @@
   </div>
   <div class="toast" id="toast" hidden></div>
 
+  <dialog class="drawer ai-settings-drawer" id="aiSettingsDialog" aria-labelledby="aiSettingsTitle">
+    <div class="drawer-header ai-settings-header">
+      <div>
+        <p id="aiSettingsSection">Project settings</p>
+        <h2 id="aiSettingsTitle">Agent &amp; execution tools</h2>
+        <p id="aiSettingsSubtitle">Choose the Agent and tools available to this project.</p>
+      </div>
+      <button type="button" class="drawer-close-button" id="aiSettingsClose" aria-label="Close" autofocus></button>
+    </div>
+    <div class="plan-drawer-body ai-settings-body">
+      <p id="aiSettingsStatus" role="status"></p>
+      <div id="aiSettingsList"></div>
+      <form id="aiSettingsForm" class="ai-settings-card" hidden>
+        <h3 id="aiFormTitle"></h3>
+        <div id="aiSettingsFields"></div>
+        <div class="ai-actions">
+          <button class="primary-button" id="aiSettingsSave" type="submit">Save</button>
+          <button class="outline-button" id="aiSettingsDiscard" type="button">Discard draft</button>
+        </div>
+      </form>
+    </div>
+    <footer class="ai-settings-footer">
+      <p id="aiSettingsFooterNote">API tools run without a browser.</p>
+      <button class="primary-button" id="aiSettingsDone" type="button">Done</button>
+    </footer>
+  </dialog>
+  <dialog class="drawer ai-settings-drawer" id="aiCaseDialog" aria-labelledby="aiCaseTitle">
+    <header class="drawer-header ai-settings-header">
+      <h2 id="aiCaseTitle">AI execution</h2>
+      <button class="drawer-close-button" id="aiCaseClose" type="button" aria-label="Close" autofocus></button>
+    </header>
+    <div class="plan-drawer-body ai-settings-body">
+      <p id="aiCaseStatus" role="status"></p>
+      <div id="aiCaseContent"></div>
+    </div>
+    <footer class="ai-settings-footer">
+      <div class="ai-actions" id="aiCaseActions"></div>
+    </footer>
+  </dialog>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script src="{{ url_for('static', filename='ai-settings.js') }}"></script>
+  <script src="{{ url_for('static', filename='ai-case.js') }}"></script>
 </body>
 
 </html>

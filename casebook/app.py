@@ -69,6 +69,8 @@ def create_app(
     watch: bool = True,
 ) -> Flask:
     """Create the Casebook Flask app for one project and one scan scope."""
+    from .ai.api import create_blueprint
+
     app = Flask(__name__)
     store = CasebookStore(project_root=project_root, scan_dirs=scan_dirs)
     editor = CaseEditor(project_root=project_root)
@@ -76,6 +78,7 @@ def create_app(
     marks = MarksStore(project_root=project_root)
     runs = TestRunStore(project_root=project_root)
     broker = EventBroker()
+    app.register_blueprint(create_blueprint(project_root, store, runs, broker))
 
     initial_summary = store.refresh()
     app.config["CASEBOOK_INITIAL_SUMMARY"] = initial_summary

@@ -1183,7 +1183,10 @@ function renderExecutionDetails(caseItem) {
           </div>
           ${renderScreenshotList(screenshots)}
         </div>
-        <button class="outline-button execution-save-button" type="button" data-save-execution="1" data-case-id="${escapeAttr(caseItem.id)}"${state.currentRun ? "" : " disabled"}>${t("Save execution")}</button>
+        <div class="ai-actions">
+          <button class="outline-button execution-save-button" type="button" data-save-execution="1" data-case-id="${escapeAttr(caseItem.id)}"${state.currentRun ? "" : " disabled"}>${t("Save execution")}</button>
+          <button class="outline-button" type="button" data-ai-case="${escapeAttr(caseItem.id)}">${state.language === "zh-CN" ? "AI 执行" : "AI execution"}</button>
+        </div>
       </div>
     </section>`;
 }

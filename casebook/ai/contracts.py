@@ -1,0 +1,101 @@
+"""Configuration and capability contracts for local AI integrations."""
+
+from dataclasses import dataclass
+import re
+from urllib.parse import urlsplit
+
+
+class AIError(ValueError):
+    def __init__(self, code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    state: str
+    code: str
+    version: str | None = None
+
+
+def mapping(value, label, allowed=None):
+    if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
+        raise AIError("invalid_config", f"{label} must be a mapping.")
+    if allowed is not None and set(value) - set(allowed):
+        raise AIError("invalid_config", f"{label} contains unsupported fields.")
+    return value
+
+
+def identifier(value, label):
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", value):
+        raise AIError("invalid_config", f"{label} must be a lowercase identifier.")
+    return value
+
+
+def string(value, label):
+    if not isinstance(value, str) or not value.strip() or len(value) > 2048 or any(ord(c) < 32 for c in value):
+        raise AIError("invalid_config", f"{label} must be nonempty text.")
+    return value
+
+
+def validate_shared(data):
+    mapping(data, "Configuration", ("version", "default_agent", "agents", "tools",
+                                     "contexts", "environments", "execution"))
+    if type(data.get("version", 1)) is not int or data.get("version", 1) != 1:
+        raise AIError("invalid_config", "Unsupported configuration version.")
+    agents = mapping(data.get("agents", {}), "agents")
+    tools = mapping(data.get("tools", {}), "tools")
+    environments = mapping(data.get("environments", {}), "environments")
+    for key, entry in agents.items():
+        identifier(key, "Agent ID")
+        validate_entry(entry, ("label", "enabled", "adapter"), f"Agent {key}")
+        if entry.get("adapter") != "codex":
+            raise AIError("unsupported_adapter", "The configured Agent adapter is unsupported.")
+    default = data.get("default_agent")
+    if default is not None:
+        identifier(default, "Default Agent")
+        if default not in agents or not agents[default].get("enabled", True):
+            raise AIError("invalid_reference", "The default Agent must exist and be enabled.")
+    for key, entry in tools.items():
+        identifier(key, "Tool ID")
+        kind = mapping(entry, f"Tool {key}").get("kind")
+        common = ("label", "enabled", "kind")
+        if kind == "http":
+            validate_entry(entry, (*common, "environment_ref", "health_path"), f"Tool {key}")
+            environment = identifier(entry.get("environment_ref"), "Environment reference")
+            if environment not in environments:
+                raise AIError("invalid_reference", "The tool environment does not exist.")
+            endpoint(environments[environment], entry.get("health_path"))
+        elif kind == "runner":
+            validate_entry(entry, (*common, "entrypoint_ref"), f"Tool {key}")
+            identifier(entry.get("entrypoint_ref"), "Runner entrypoint")
+        else:
+            raise AIError("unsupported_tool", "The configured tool kind is unsupported.")
+
+
+def validate_entry(entry, fields, label):
+    mapping(entry, label, fields)
+    if "label" in entry:
+        string(entry["label"], label)
+    if "enabled" in entry and type(entry["enabled"]) is not bool:
+        raise AIError("invalid_config", f"{label} enabled must be a boolean.")
+
+
+def endpoint(environment, path):
+    value = string(mapping(environment, "Environment").get("base_url"), "Base URL")
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        raise AIError("invalid_config", "Invalid base URL.") from None
+    if (url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+            or url.password is not None or url.path not in ("", "/") or url.query or url.fragment
+            or "\\" in value or any(c.isspace() for c in value) or port == 0):
+        raise AIError("invalid_config", "Base URL must be an HTTP origin without credentials.")
+    if path is None:
+        return None
+    if (not isinstance(path, str) or not re.fullmatch(r"/[a-zA-Z0-9_./~-]{0,255}", path)
+            or "//" in path or any(part in (".", "..") for part in path.split("/"))):
+        raise AIError("invalid_config", "Health path must be a fixed relative endpoint.")
+    return value.rstrip("/") + path

@@ -369,6 +369,39 @@ def renumber(
             typer.echo(f"  {item['old_id']} -> {item['new_id']}")
 
 
+ai_app = typer.Typer(help="Local AI integration commands.")
+app.add_typer(ai_app, name="ai")
+
+
+@ai_app.command("tool-call")
+def ai_tool_call() -> None:
+    """Invoke the tool authorized for the current diagnostic."""
+    import json
+    from .ai.bridge import call_registered_operation
+
+    try:
+        typer.echo(json.dumps(call_registered_operation()))
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
+
+@ai_app.command("acknowledge-interruption")
+def ai_acknowledge_interruption(job_id: str) -> None:
+    """Release a stale diagnostic after checking for orphaned local work."""
+    from .ai.api import http_operation
+    from .ai.config import SettingsStore
+    from .ai.contracts import AIError
+    from .ai.diagnostics import Diagnostics
+
+    try:
+        Diagnostics(SettingsStore(Path.cwd()), http_operation).acknowledge_interruption(job_id)
+    except AIError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo("Diagnostic interruption acknowledged.")
+
+
 def main(argv: list[str] | None = None) -> None:
     """Run the Typer application, optionally with an explicit argv."""
     app(args=argv)

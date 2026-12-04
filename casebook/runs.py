@@ -25,6 +25,9 @@ class InvalidRunError(Exception):
     pass
 
 
+_UNSET = object()
+
+
 class TestRunStore:
     """JSON-backed storage for Casebook test plan execution data."""
 
@@ -186,6 +189,8 @@ class TestRunStore:
         defects: list[str] | str | None = None,
         tester: str | None = None,
         scope: list[str] | None = None,
+        expected_result: Any = _UNSET,
+        require_in_progress: bool = False,
     ) -> dict[str, Any]:
         """Update one case execution result inside a test plan."""
         with self._lock:
@@ -195,6 +200,8 @@ class TestRunStore:
                 run = data.get("run") or {}
                 if not isinstance(run, dict) or self._normalize_scope(run.get("scope")) != expected_scope:
                     raise RunNotFoundError(run_id)
+            if require_in_progress and data.get("run", {}).get("status") != "in_progress":
+                raise InvalidRunError("The test plan is no longer in progress.")
             key = self.key(file_path, case_id)
             case_scope = self._run_case_scope(data)
             if case_scope is not None and key not in set(case_scope):
@@ -205,6 +212,8 @@ class TestRunStore:
                 results = {}
                 data["results"] = results
 
+            if expected_result is not _UNSET and results.get(key) != expected_result:
+                raise InvalidRunError("The case result changed before review.")
             existing = results.get(key) if isinstance(
                 results.get(key), dict) else {}
             now = self._now()
