@@ -3136,7 +3136,20 @@ body.sidebar-collapsed .app-shell {
 }
 
 .test-plan-progress-overview .execution-stats {
-  grid-template-columns: repeat(6, minmax(96px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+}
+
+.execution-stat.status-ai-share {
+  --status: var(--primary);
+  --status-soft: var(--primary-soft);
+  --status-line: var(--primary-border);
+}
+
+.execution-stat small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .test-plan-drawer {
@@ -3329,20 +3342,39 @@ body.sidebar-collapsed .app-shell {
 
 .execution-actions {
   width: 100%;
-  max-width: 128px;
+  max-width: 180px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
 }
 
 .case-actions .execution-select {
-  width: 100%;
-  min-width: 0;
+  flex: 1 1 auto;
+  min-width: 64px;
 }
 
 .case-actions .case-ai-action {
-  width: 100%;
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  width: 28px;
   min-height: 28px;
-  padding: 4px 8px;
-  font-size: 12px;
-  white-space: nowrap;
+  padding: 0;
+}
+
+.case-ai-action svg {
+  width: 16px;
+  height: 16px;
+}
+
+.case-ai-result {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 800;
 }
 
 @container case-list-card (max-width: 980px) {
@@ -3355,7 +3387,7 @@ body.sidebar-collapsed .app-shell {
 .case-table-head,
 .case-summary {
   grid-template-columns:
-    24px minmax(120px, 150px) minmax(320px, 2.2fr) minmax(62px, 0.34fr) minmax(76px, 0.4fr) minmax(96px, 0.5fr) minmax(120px, 0.65fr) minmax(84px, 0.4fr);
+    24px minmax(120px, 150px) minmax(290px, 2.2fr) minmax(62px, 0.34fr) minmax(76px, 0.4fr) minmax(96px, 0.5fr) minmax(120px, 0.65fr) minmax(128px, 0.4fr);
 }
 
 .case-plans-cell {
@@ -3425,7 +3457,7 @@ body.sidebar-collapsed .app-shell {
 
   .case-table-head,
   .case-summary {
-    grid-template-columns: 24px minmax(120px, 150px) minmax(220px, 1fr) minmax(62px, 72px) minmax(88px, 0.45fr) minmax(100px, 0.55fr) minmax(64px, 76px);
+    grid-template-columns: 24px minmax(100px, 150px) minmax(145px, 1fr) minmax(62px, 72px) minmax(65px, 0.45fr) minmax(76px, 0.55fr) minmax(128px, 0.65fr);
   }
 
   .case-table-head> :nth-child(6),

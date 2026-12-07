@@ -9,8 +9,18 @@ from typing import Any
 
 
 EXECUTION_STATUSES = {"passed", "failed", "blocked", "deferred"}
+AI_REVIEW_MARKER = "Codex candidate accepted by QA"
 RUN_MODES = {"full", "retest_unresolved"}
 RUN_SCHEMA_VERSION = "2.0"
+
+
+def execution_source(result: dict[str, Any]) -> str | None:
+    source = result.get("execution_source")
+    if source in ("ai", "manual"):
+        return source
+    if AI_REVIEW_MARKER in str(result.get("actual_result") or "").splitlines():
+        return "ai"
+    return None
 
 
 class RunNotFoundError(Exception):
@@ -192,6 +202,7 @@ class TestRunStore:
         expected_result: Any = _UNSET,
         require_in_progress: bool = False,
         screenshot: dict[str, Any] | None = None,
+        source: str = "manual",
     ) -> dict[str, Any]:
         """Update one case execution result inside a test plan."""
         with self._lock:
@@ -234,10 +245,15 @@ class TestRunStore:
                 if normalized_status not in EXECUTION_STATUSES:
                     raise InvalidRunError(
                         f"Invalid execution status: {status}")
+                if source not in ("ai", "manual"):
+                    raise InvalidRunError("Invalid execution source.")
                 next_result["status"] = normalized_status
                 next_result["executed_at"] = now
+                next_result["execution_source"] = source
             elif existing.get("executed_at"):
                 next_result["executed_at"] = existing.get("executed_at")
+            if not status and (previous_source := execution_source(existing)):
+                next_result["execution_source"] = previous_source
 
             if notes is not None:
                 next_result["notes"] = str(notes)
@@ -309,6 +325,8 @@ class TestRunStore:
             }
             if existing.get("executed_at"):
                 next_result["executed_at"] = existing.get("executed_at")
+            if previous_source := execution_source(existing):
+                next_result["execution_source"] = previous_source
 
             results[key] = next_result
             run = data.setdefault("run", {})

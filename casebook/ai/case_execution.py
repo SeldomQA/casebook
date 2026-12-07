@@ -15,7 +15,7 @@ from .browser_bridge import browser_target, ego_path, run_ego
 from .contracts import AIError, endpoint, identifier, mapping, project_relative
 from .probes import codex_path, run_command, runner_entry
 from .operations import registered_http
-from ..runs import InvalidRunError, RunNotFoundError
+from ..runs import AI_REVIEW_MARKER, InvalidRunError, RunNotFoundError
 
 
 SCHEMA = {
@@ -435,7 +435,7 @@ class CaseExecution:
             if baseline != record["baseline"] or digest(case) != record["case_hash"]:
                 raise AIError("case_changed", "The case or official result changed during execution.", 409)
             candidate = record["candidate"]
-            details = [candidate["actual_result"], "", "Codex candidate accepted by QA"]
+            details = [candidate["actual_result"], "", AI_REVIEW_MARKER]
             details.extend(f"{check['index']}. {check['outcome']}: {check['observation']}"
                            for check in candidate["checks"])
             screenshot_id = (record.get("evidence") or {}).get("screenshot_id")
@@ -457,7 +457,7 @@ class CaseExecution:
                         file.write(source.read_bytes())
                 self.runs.update_result(**selection, status=candidate["status"], actual_result="\n".join(details),
                                         scope=self.cases.scan_dirs, expected_result=record["baseline"]["result"],
-                                        require_in_progress=True, screenshot=metadata)
+                                        require_in_progress=True, screenshot=metadata, source="ai")
             except (InvalidRunError, RunNotFoundError):
                 if target is not None:
                     target.unlink(missing_ok=True)

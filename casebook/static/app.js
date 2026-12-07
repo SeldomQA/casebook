@@ -39,6 +39,9 @@ const ZH_TRANSLATIONS = {
   "Preconditions": "前置条件", "Steps": "步骤", "Expected Results": "预期结果", "Execution": "执行信息",
   "Execution status": "执行状态", "Mark": "标记", "Describe what should be updated": "描述需要更新的内容",
   "AI execution": "AI 执行", "AI execution for {id}": "AI 执行 {id}",
+  "AI-executed result": "AI 执行结果", "Share: {percent}": "占比：{percent}",
+  "AI execution rate": "AI 执行率",
+  "{ai} of {total} cases passed with AI": "计划共 {total} 条，AI 跑通 {ai} 条",
   "Save review": "保存评审", "Actual Result": "实际结果",
   "Actual result observed during execution": "记录执行过程中观察到的实际结果", "Notes": "备注",
   "Execution notes": "执行备注", "Defects": "缺陷", "Bug links or defect IDs, one per line": "缺陷链接或缺陷 ID，每行一个",
@@ -845,17 +848,24 @@ function renderExecutionPanel() {
   syncRenumberButton();
 
   els.executionProgressBar.style.width = `${percent}%`;
-  els.executionStats.innerHTML = [
+  els.executionStats.innerHTML = executionStatsMarkup(stats);
+}
+
+function executionStatsMarkup(stats) {
+  return [
     ["total", t("Cases"), stats.total],
     ["passed", t("Passed"), stats.passed],
     ["failed", t("Failed"), stats.failed],
     ["blocked", t("Blocked"), stats.blocked],
     ["deferred", t("Deferred"), stats.deferred],
     ["untested", t("Untested"), stats.untested],
+    ["ai-share", t("AI execution rate"), stats.aiPassed],
   ].map(([status, label, value]) => `
-    <div class="execution-stat status-${status}">
+    <div class="execution-stat status-${status}"${status === "ai-share"
+        ? ` title="${escapeAttr(t("{ai} of {total} cases passed with AI", { ai: value, total: stats.total }))}"` : ""}>
       <strong>${value}</strong>
       <span>${label}</span>
+      <small>${t("Share: {percent}", { percent: executionShare(value, stats.total) })}</small>
     </div>
   `).join("");
 }
@@ -885,6 +895,16 @@ function runModeLabel(mode) {
   return mode === "retest_unresolved" ? t("Retest") : t("Full");
 }
 
+function isAiPassed(result) {
+  return String(result?.status || "").toLowerCase() === "passed"
+    && (result.execution_source === "ai" || (!result.execution_source
+      && String(result.actual_result || "").split(/\r?\n/).includes("Codex candidate accepted by QA")));
+}
+
+function executionShare(count, total) {
+  return `${(total ? count / total * 100 : 0).toFixed(2)}%`;
+}
+
 function testPlanStats() {
   const scopedKeys = currentRunCaseKeys();
   const scopeSet = scopedKeys ? new Set(scopedKeys) : null;
@@ -892,6 +912,7 @@ function testPlanStats() {
   const stats = {
     total,
     executed: 0,
+    aiPassed: 0,
     passed: 0,
     failed: 0,
     blocked: 0,
@@ -903,12 +924,14 @@ function testPlanStats() {
     if (scopeSet && !scopeSet.has(key)) return;
     if (!result || typeof result !== "object") return;
     const status = String(result.status || "").toLowerCase();
-    if (status in stats && status !== "untested") {
+    if (["passed", "failed", "blocked", "deferred"].includes(status)) {
       stats.executed += 1;
       stats[status] += 1;
+      if (isAiPassed(result)) stats.aiPassed += 1;
     }
   });
   stats.executed = Math.min(stats.executed, total);
+  stats.aiPassed = Math.min(stats.aiPassed, stats.executed);
   stats.untested = Math.max(total - stats.executed, 0);
   return stats;
 }
@@ -1131,6 +1154,7 @@ function renderExecutionActions(caseId, currentStatus) {
     ["deferred", t("Defer")],
   ];
   const disabled = state.currentRun ? "" : " disabled";
+  const aiLabel = t("AI execution for {id}", { id: caseId });
   return `
     <div class="execution-actions" aria-label="${t("Execution status")}">
       <select class="execution-select status-${escapeAttr(currentStatus)}" data-exec-select="1" data-case-id="${escapeAttr(caseId)}" aria-label="${t("Execution status")}"${disabled}>
@@ -1139,9 +1163,13 @@ function renderExecutionActions(caseId, currentStatus) {
           <option value="${status}"${currentStatus === status ? " selected" : ""}>${label}</option>
         `).join("")}
       </select>
+      ${isAiPassed(executionResult(caseId)) ? `
+        <span class="case-ai-result" aria-label="${t("AI-executed result")}" title="${t("AI-executed result")}">AI</span>` : ""}
       ${state.currentRun?.run.status === "in_progress" ? `
         <button class="outline-button case-ai-action" type="button" data-ai-case="${escapeAttr(caseId)}"
-          aria-label="${escapeAttr(t("AI execution for {id}", { id: caseId }))}">${t("AI execution")}</button>` : ""}
+          aria-label="${escapeAttr(aiLabel)}" title="${t("AI execution")}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m10 3 2.3 6.7L19 12l-6.7 2.3L10 21l-2.3-6.7L1 12l6.7-2.3L10 3Z"/><path d="M19 3v6m-3-3h6m-3 10v4m-2-2h4"/></svg>
+        </button>` : ""}
     </div>`;
 }
 

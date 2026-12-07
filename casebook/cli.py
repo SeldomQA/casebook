@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import webbrowser
 from pathlib import Path
@@ -131,7 +132,19 @@ def serve_project(
             logger.log(level, "{} - - [{}] {}", address,
                        self.log_date_time_string(), message % args)
 
-    project_root = Path.cwd()
+    try:
+        project_root = Path.cwd()
+    except FileNotFoundError:
+        # A shell can retain a deleted directory handle after the path is restored.
+        shell_directory = Path(os.environ.get("PWD", ""))
+        try:
+            if not shell_directory.is_absolute():
+                raise FileNotFoundError
+            os.chdir(shell_directory)
+            project_root = Path.cwd()
+        except OSError as exc:
+            typer.echo("casebook serve: The working directory is unavailable. Use cd to re-enter the project directory and try again.", err=True)
+            raise typer.Exit(1) from exc
     try:
         scan_dirs = _validate_serve_directories(project_root, paths)
     except ValueError as exc:
