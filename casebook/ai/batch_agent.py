@@ -109,9 +109,12 @@ class AgentBatch:
         if not target:
             raise AIError("tool_unavailable", "This case has no approved browser target.")
         if target not in self.browsers:
+            executable = ego_path(entry["local"])
+            if not executable:
+                raise AIError("browser_missing", "Configure an available ego-browser executable in project settings.")
             directory = self.directory / ("browser-" + digest(target)[:16])
             directory.mkdir(mode=0o700)
-            self.browsers[target] = BrowserSession(max_actions=400, max_observations=200, capture_initial=True), directory
+            self.browsers[target] = BrowserSession(max_actions=400, max_observations=200, capture_initial=True, executable=executable), directory
         browser, directory = self.browsers[target]
         # A compatible group keeps one page and browser session. The Agent must respect each case's prerequisites.
         (directory / "browser-target.json").write_text(json.dumps({
@@ -272,8 +275,9 @@ class AgentBatch:
                 return self.stop.is_set()
 
             environment = {"PYTHONPATH": str(Path(__file__).resolve().parents[2])}
-            if ego_path():
-                environment["EGO_BROWSER_BIN"] = ego_path()
+            browser_cli = ego_path(next(iter(self.tasks.values()))["local"])
+            if browser_cli:
+                environment["EGO_BROWSER_BIN"] = browser_cli
             result = AGENTS["codex"].execute(executable, self.directory, prompt, FINAL_SCHEMA,
                                               environment, cancelled, lambda _event: None,
                                               lease_fd=lease.fileno(), batch=True)
@@ -289,9 +293,9 @@ class AgentBatch:
         finally:
             self.closed.set()
             worker.join()
-            for _browser, directory in self.browsers.values():
+            for browser, directory in self.browsers.values():
                 if (directory / "ego-space.json").exists():
                     try:
-                        run_ego(directory, "finish")
+                        run_ego(directory, "finish", executable=browser.executable)
                     except (AIError, OSError, ValueError):
                         pass

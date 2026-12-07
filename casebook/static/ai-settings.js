@@ -7,13 +7,12 @@
   const list = byId("aiSettingsList");
   const status = byId("aiSettingsStatus");
   const labels = {
-    title: ["Agent & execution tools", "Agent 与执行工具"],
+    title: ["AI settings", "AI 配置"],
     close: ["Close", "关闭"],
     save: ["Save", "保存"],
-    discard: ["Discard draft", "丢弃草稿"],
+    discard: ["Cancel", "取消"],
     agents: ["Execution Agent", "执行 Agent"],
-    section: ["Project settings", "项目设置"],
-    subtitle: ["Choose the Agent and tools available to this project.", "为当前项目选择 Agent 和执行工具。"],
+    subtitle: ["Configure the Agent, browser, and requirements context for AI execution.", "配置 AI 执行所需的 Agent、浏览器和需求资料。"],
     requirements: ["Requirements directory", "需求目录"],
     requirementsHint: ["Optional project-relative path, such as docs/requirements. Matching documents appear in the AI execution preview.",
       "填写项目内相对路径，例如 docs/requirements。匹配的资料会列在 AI 执行预览中。"],
@@ -24,6 +23,13 @@
     http: ["HTTP tool", "HTTP 工具"],
     runner: ["Test runner", "测试执行器"],
     tools: ["Reusable tools", "可复用工具"],
+    browser: ["Execution browser", "执行浏览器"],
+    browserPath: ["ego-browser executable (optional)", "ego-browser 本机路径（可选）"],
+    browserHint: ["Automatically detects ego-browser. A custom path is saved only in this machine's ai-local.yaml. The check opens and closes a blank task without accessing your sites.",
+      "默认自动查找 ego-browser；自定义路径仅保存在本机 ai-local.yaml。检测仅打开并关闭空白任务，不访问已登录网站。"],
+    autoDetect: ["Auto-detect", "自动查找"],
+    browserMissing: ["ego-browser not found", "未找到 ego-browser"],
+    browserUnavailable: ["ego lite is not connected", "ego lite 暂未连通"],
     add: ["Add", "新增"],
     edit: ["Edit", "编辑"],
     id: ["ID", "标识"],
@@ -55,6 +61,7 @@
   let records = {};
   let defaultDraft;
   let connection;
+  let browserConnection;
 
   const selectedAgent = () => defaultDraft ? defaultDraft.value : config?.default_agent;
 
@@ -78,6 +85,29 @@
     } catch {
       if (connection === pending && dialog.open) {
         connection = { id, state: "unavailable" };
+        render();
+      }
+    }
+  }
+
+  async function updateBrowserConnection() {
+    const pending = { state: "checking" };
+    browserConnection = pending;
+    render();
+    try {
+      while (browserConnection === pending && dialog.open) {
+        const result = await api("/api/ai/browser/connection", "POST", {});
+        if (browserConnection !== pending || !dialog.open) return;
+        if (result.state !== "checking") {
+          browserConnection = result;
+          render();
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 750));
+      }
+    } catch {
+      if (browserConnection === pending && dialog.open) {
+        browserConnection = { state: "unavailable" };
         render();
       }
     }
@@ -166,20 +196,21 @@
 
   function render() {
     byId("aiSettingsOpenLabel").textContent = byId("aiSettingsTitle").textContent = tr("title");
-    byId("aiSettingsSection").textContent = tr("section");
     byId("aiSettingsSubtitle").textContent = tr("subtitle");
     byId("aiSettingsFooterNote").textContent = tr("footerNote");
     updateFooter();
     byId("aiSettingsClose").setAttribute("aria-label", tr("close"));
     byId("aiSettingsSave").textContent = tr("save");
     byId("aiSettingsDiscard").textContent = tr("discard");
+    byId("aiSettingsRemove").textContent = tr("remove");
+    byId("aiSettingsRemove").hidden = !draft || !(draft.id || (draft.group === "requirements" && config?.requirements_dir));
     if (!config) return;
     for (const label of fields.querySelectorAll("[data-label]")) {
       label.textContent = tr(label.dataset.label);
     }
     byId("aiFormTitle").textContent = draft ? tr(draft.group) : "";
     list.replaceChildren();
-    for (const group of ["agents", "requirements", "tools"]) {
+    for (const group of ["agents", "browser", "requirements", "tools"]) {
       const section = document.createElement("section");
       section.className = "ai-settings-card";
       const header = document.createElement("div");
@@ -188,6 +219,32 @@
       heading.textContent = tr(group);
       header.append(heading);
       section.append(header);
+      if (group === "browser") {
+        header.append(button("edit", () => edit(group)));
+        const title = document.createElement("strong");
+        title.textContent = "ego lite";
+        const check = browserConnection || {};
+        const indicator = document.createElement("span");
+        indicator.className = "ai-agent-connection";
+        indicator.dataset.state = check.state || "unchecked";
+        indicator.setAttribute("role", "status");
+        indicator.textContent = tr(check.state === "checking" ? "pending" : check.state === "available" ? "connected"
+          : check.code === "executable_missing" ? "browserMissing" : check.code === "timeout" ? "connectionTimeout"
+            : check.state === "unavailable" ? "browserUnavailable" : "unchecked");
+        const path = document.createElement("p");
+        path.textContent = config.browser?.executable || check.executable || tr("autoDetect");
+        const hint = document.createElement("p");
+        hint.textContent = tr("browserHint");
+        section.append(title, indicator, path);
+        if (check.version) {
+          const version = document.createElement("p");
+          version.textContent = check.version;
+          section.append(version);
+        }
+        section.append(hint);
+        list.append(section);
+        continue;
+      }
       if (group === "requirements") {
         const note = document.createElement("p");
         note.textContent = config.requirements_dir || tr("requirementsHint");
@@ -287,10 +344,12 @@
     draft = { group, id, entry, revision: config.revision };
     fields.replaceChildren();
     let focus;
-    if (group === "requirements") {
+    if (group === "browser") {
+      focus = field("executable", "browserPath", config.browser?.executable);
+      focus.placeholder = tr("autoDetect");
+    } else if (group === "requirements") {
       focus = field("requirements_dir", "requirements", config.requirements_dir);
       focus.placeholder = "docs/requirements";
-      if (config.requirements_dir) fields.append(button("remove", () => submit(true)));
     } else {
       focus = field("id", "id", id);
       focus.required = true;
@@ -304,7 +363,6 @@
       } else if (entry.kind === "http") field("health_path", "path", entry.health_path);
       else field("entrypoint_ref", "entrypoint", entry.entrypoint_ref).required = true;
     }
-    if (id) fields.append(button("remove", () => submit(true)));
     form.hidden = false;
     render();
     form.scrollIntoView({ block: "nearest" });
@@ -325,7 +383,8 @@
     const id = inputs.id?.value.trim();
     const value = name => inputs[name].value.trim();
     let entry;
-    if (group === "requirements") entry = remove ? null : value("requirements_dir") || null;
+    if (group === "browser") entry = { executable: value("executable") || null };
+    else if (group === "requirements") entry = remove ? null : value("requirements_dir") || null;
     else if (remove) entry = null;
     else {
       entry = { enabled: inputs.enabled.checked };
@@ -340,7 +399,8 @@
         }
       }
     }
-    const changes = group === "requirements" ? { requirements_dir: entry } : { [group]: { [id]: entry } };
+    const changes = group === "browser" ? { browser: entry }
+      : group === "requirements" ? { requirements_dir: entry } : { [group]: { [id]: entry } };
     if (group === "agents") {
       if (entry?.enabled && inputs.default.checked) changes.default_agent = id;
       else if ((defaultDraft ? defaultDraft.value : config.default_agent) === id) changes.default_agent = null;
@@ -359,6 +419,7 @@
       status.textContent = tr("saved");
       await load();
       if (dialog.open && group === "agents") updateConnection();
+      if (dialog.open && group === "browser") updateBrowserConnection();
     } catch (error) {
       status.textContent = error.message;
       if (draft) form.scrollIntoView({ block: "nearest" });
@@ -375,6 +436,7 @@
     try {
       await load();
       updateConnection();
+      updateBrowserConnection();
     } catch (error) { status.textContent = error.message; }
   };
   byId("aiSettingsDone").onclick = async () => {
@@ -404,9 +466,11 @@
   byId("aiSettingsClose").onclick = () => dialog.close();
   dialog.addEventListener("close", () => {
     connection = undefined;
+    browserConnection = undefined;
     open.focus();
   });
   byId("aiSettingsDiscard").onclick = discard;
+  byId("aiSettingsRemove").onclick = () => submit(true);
   form.onsubmit = event => { event.preventDefault(); submit(); };
   byId("languageToggle").addEventListener("change", render);
   render();

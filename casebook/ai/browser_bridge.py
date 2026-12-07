@@ -6,7 +6,7 @@ from pathlib import Path
 from shutil import which
 from urllib.parse import urlsplit
 
-from .contracts import AIError, string
+from .contracts import AIError, ProbeResult, string
 from .http_tools import loopback
 from .probes import run_command
 from .stdio_bridge import dispatch, main
@@ -31,12 +31,37 @@ ELEMENT_ACTIONS = ("click", "double_click", "hover", "fill", "press")
 KEYS = {"Enter", "Escape", "Tab", "Space", "Backspace", "Delete", "ArrowUp", "ArrowDown"}
 
 
-def ego_path():
-    return which(os.environ.get("EGO_BROWSER_BIN", "ego-browser"))
+def ego_path(local=None):
+    override = (local or {}).get("browser", {}).get("executable")
+    return which(override or os.environ.get("EGO_BROWSER_BIN", "ego-browser"))
 
 
-def run_ego(directory, action, **arguments):
-    executable = ego_path()
+def probe_browser(root, local):
+    executable = ego_path(local)
+    if not executable:
+        return ProbeResult("unavailable", "executable_missing")
+    try:
+        code, version = run_command([executable, "--version"], root, 8, limit=8192)
+        if code:
+            return ProbeResult("unavailable", "browser_failed")
+        # A dedicated blank task confirms the browser RPC works; never inspect user tabs or sites.
+        script = ('let task; try { task = await taskSpace("Casebook connection check"); '
+                  'const page = task.page("p1"); await page.goto("about:blank"); const url = await page.url(); '
+                  'if (url !== "about:blank") throw new Error("Unexpected probe page"); '
+                  'console.log("CASEBOOK_BROWSER_CONNECTED"); '
+                  '} finally { if (task) await task.finish({keep: []}); }')
+        code, output = run_command([executable, "nodejs", "-e", script], root, 20, limit=16384)
+        if code or "CASEBOOK_BROWSER_CONNECTED" not in output.splitlines():
+            return ProbeResult("unavailable", "browser_unavailable", version.strip()[:250])
+        return ProbeResult("available", "connected", version.strip()[:250])
+    except AIError as exc:
+        return ProbeResult("unavailable", "timeout" if exc.code == "timeout" else "browser_failed")
+    except OSError:
+        return ProbeResult("unavailable", "browser_failed")
+
+
+def run_ego(directory, action, *, executable=None, **arguments):
+    executable = which(executable) if executable else ego_path()
     if executable is None:
         raise AIError("browser_missing", "ego-browser is unavailable. Start Casebook with ego-browser on PATH.")
     script = Path(__file__).with_name("ego_step.js").read_text(encoding="utf-8")
@@ -57,7 +82,8 @@ def run_ego(directory, action, **arguments):
 
 
 class BrowserSession:
-    def __init__(self, *, max_actions=60, max_observations=24, capture_initial=False):
+    def __init__(self, *, max_actions=60, max_observations=24, capture_initial=False, executable=None):
+        self.executable = executable
         self.actions = 0
         self.observations = []
         self.max_actions = max_actions
@@ -79,7 +105,7 @@ class BrowserSession:
                 if not isinstance(value, str) or len(value) > 1000 or action == "press" and value not in KEYS:
                     raise ValueError("Provide text or an allowed key.")
             (directory / "browser-evidence.json").unlink(missing_ok=True)
-            result = run_ego(directory, action, selector=selector, value=args.get("value"))
+            result = run_ego(directory, action, executable=self.executable, selector=selector, value=args.get("value"))
             self.actions += 1
             return result
 
@@ -87,7 +113,7 @@ class BrowserSession:
         if capture and len(self.observations) >= self.max_observations:
             raise ValueError("The browser observation limit was reached.")
         (directory / "browser-evidence.json").unlink(missing_ok=True)
-        state = run_ego(directory, action, capture=capture, continuing=self.actions > 0)
+        state = run_ego(directory, action, executable=self.executable, capture=capture, continuing=self.actions > 0)
         if not self.observations or capture:
             self.observations.append(state)
         if capture:

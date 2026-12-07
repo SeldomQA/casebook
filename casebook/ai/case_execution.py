@@ -278,10 +278,10 @@ class CaseExecution:
         return records
 
     def preview(self, selection):
-        task, executable, tool, _, _ = self.prepare(selection)
+        task, executable, tool, _, local = self.prepare(selection)
         return {"inputs": digest(task), "title": task["case"]["title"], "tool_id": task["tool_id"],
                 "operation_id": task["operation_id"],
-                "browser_url": task["browser_url"], "browser_available": bool(ego_path()) if task["browser_url"] else False,
+                "browser_url": task["browser_url"], "browser_available": bool(ego_path(local)) if task["browser_url"] else False,
                 "browser_requires_empty": bool(task["browser_empty_selector"]),
                 "effect": tool["operations"][task["operation_id"]].get("effect", "read") if task["operation_id"] else None,
                 "codex_available": bool(executable), "in_progress": task["baseline"]["run_status"] == "in_progress",
@@ -311,7 +311,7 @@ class CaseExecution:
             raise AIError("case_changed", "The case, plan or settings changed. Reopen the preview.", 409)
         if not executable:
             raise AIError("executable_missing", "Codex was not found. Install it or set CODEX_BIN.")
-        if task["browser_url"] and not ego_path():
+        if task["browser_url"] and not ego_path(local):
             raise AIError("browser_missing", "Start Casebook with ego-browser on PATH.")
         operation = self.operation(task, tool, shared, local, Event())
         lock = self.settings.path("ai-diagnostics.lock")
@@ -390,7 +390,7 @@ class CaseExecution:
         return path
 
     def execute_browser(self, task, executable, directory, job_id, lease_fd):
-        browser_cli = ego_path()
+        browser_cli = ego_path(self.settings.read()[1])
         if not browser_cli:
             raise AIError("browser_missing", "Start Casebook with ego-browser on PATH.")
         config = {"url": task["browser_url"]}
@@ -417,7 +417,7 @@ class CaseExecution:
         finally:
             if (directory / "ego-space.json").exists():
                 try:
-                    run_ego(directory, "finish")
+                    run_ego(directory, "finish", executable=browser_cli)
                 except (AIError, OSError, ValueError):
                     # The browser may already be closed or under user control.
                     pass

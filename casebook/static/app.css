@@ -4079,3 +4079,27 @@ body.sidebar-collapsed .sidebar-tools {
     grid-row: 1;
   }
 }
+
+#aiSettingsForm>.ai-actions {
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+#aiSettingsForm>.ai-actions>button {
+  flex: 0 0 auto;
+}
+
+#aiSettingsRemove {
+  color: #c33246;
+  border-color: #f5c7cf;
+  background: #fff0f2;
+}
+
+#aiSettingsRemove:hover {
+  background: #ffe2e7;
+}
+
+#aiSettingsRemove[hidden] {
+  display: none;
+}

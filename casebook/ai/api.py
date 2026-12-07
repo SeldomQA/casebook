@@ -20,6 +20,7 @@ from .adapters import AGENTS
 from .diagnostics import Diagnostics
 from .case_execution import CaseExecution
 from .batches import CaseBatches
+from .browser_bridge import probe_browser, ego_path
 from .http_tools import http_operation, loopback
 
 
@@ -82,9 +83,29 @@ def create_blueprint(root, cases, runs, broker):
                 connections[identity] = future, now
             return ProbeResult("checking", "checking")
 
+    browser_checks = {}
+
+    def browser_connection():
+        local = store.read()[1]
+        identity = ego_path(local)
+        with lock:
+            now = time.monotonic()
+            for key, (future, started) in tuple(browser_checks.items()):
+                if future.done() and now - started > (120 if future.result().state == "available" else 45):
+                    del browser_checks[key]
+            if identity in browser_checks:
+                future, _ = browser_checks[identity]
+                if future.done():
+                    return future.result()
+            elif sum(not future.done() for future, _ in browser_checks.values()) < 2:
+                future = connection_pool.submit(probe_browser, store.root, local)
+                browser_checks[identity] = future, now
+            return ProbeResult("checking", "checking")
+
     def check_default_connection():
         try:
-            connection()
+            if connection() is not None:
+                browser_connection()
         except (AIError, OSError):
             # A local configuration error is shown in settings; it must not stop the workbench.
             pass
@@ -129,7 +150,15 @@ def create_blueprint(root, cases, runs, broker):
         config = store.update(payload.get("revision"), payload.get("changes"))
         if "default_agent" in payload["changes"] or "agents" in payload["changes"]:
             check_default_connection()
+        if "browser" in payload["changes"]:
+            browser_connection()
         return jsonify(**config, token=token)
+
+    @api.post("/api/ai/browser/connection")
+    def check_browser_connection():
+        result = asdict(browser_connection())
+        result["executable"] = ego_path(store.read()[1])
+        return jsonify(result)
 
     @api.post("/api/agents/<key>/connection")
     def agent_connection(key):

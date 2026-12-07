@@ -20,7 +20,7 @@ except ImportError:
 
 
 class SettingsStore:
-    editable = ("default_agent", "agents", "tools", "environments", "requirements_dir")
+    editable = ("default_agent", "agents", "tools", "environments", "requirements_dir", "browser")
 
     def __init__(self, root: Path):
         self.root = root.resolve()
@@ -51,7 +51,11 @@ class SettingsStore:
         raw, shared = self._read("ai.yaml")
         local_raw, local = self._read("ai-local.yaml")
         validate_shared(shared)
-        mapping(local, "Local configuration", ("agents", "entrypoints", "credentials"))
+        mapping(local, "Local configuration", ("agents", "entrypoints", "credentials", "browser"))
+        browser = mapping(local.get("browser", {}), "Local browser", ("executable",))
+        if browser.get("executable") is not None:
+            if not Path(string(browser["executable"], "Browser executable")).is_absolute():
+                raise AIError("invalid_config", "Browser executable must be an absolute path.")
         for key, item in mapping(local.get("agents", {}), "Local agents").items():
             identifier(key, "Agent ID")
             mapping(item, "Local Agent", ("executable",))
@@ -91,6 +95,7 @@ class SettingsStore:
         return {"revision": revision, "configured": configured,
                 "default_agent": shared.get("default_agent"),
                 "requirements_dir": shared.get("requirements_dir"),
+                "browser": local.get("browser", {}),
                 "agents": shared.get("agents", {}), "tools": shared.get("tools", {}),
                 "environments": environments,
                 "local_agents": list(local.get("agents", {})),
@@ -119,7 +124,7 @@ class SettingsStore:
     def update(self, revision, changes):
         mapping(changes, "Settings update", self.editable)
         with self.lock():
-            shared, _, current, _ = self.read()
+            shared, local, current, _ = self.read()
             if revision != current:
                 raise AIError("config_conflict", "Settings changed. Reload before saving.", 409)
             for field, value in changes.items():
@@ -142,6 +147,15 @@ class SettingsStore:
                                 if "operations" not in entry and "operations" in previous:
                                     entry = {**entry, "operations": previous["operations"]}
                             entries[entry_id] = entry
+                elif field == "browser":
+                    browser = mapping(value, "Browser update", ("executable",))
+                    executable = browser.get("executable")
+                    if executable:
+                        if not Path(string(executable, "Browser executable")).is_absolute():
+                            raise AIError("invalid_config", "Browser executable must be an absolute path.")
+                        local["browser"] = {"executable": executable}
+                    else:
+                        local.pop("browser", None)
                 elif field == "requirements_dir":
                     if value is None:
                         shared.pop(field, None)
@@ -153,13 +167,18 @@ class SettingsStore:
             validate_shared(shared)
             output = io.StringIO()
             YAML(typ="rt").dump(shared, output)
-            self._write(output.getvalue())
+            if any(field != "browser" for field in changes):
+                self._write(output.getvalue())
+            if "browser" in changes:
+                output = io.StringIO()
+                YAML(typ="rt").dump(local, output)
+                self._write(output.getvalue(), "ai-local.yaml")
             return self.public()
 
-    def _write(self, content):
+    def _write(self, content, name="ai.yaml"):
         if len(content.encode("utf-8")) > 256 * 1024:
             raise AIError("invalid_config", "Settings exceed the size limit.")
-        path = self.path("ai.yaml")
+        path = self.path(name)
         fd, name = tempfile.mkstemp(dir=self.directory, prefix=".ai-")
         temp = Path(name)
         try:

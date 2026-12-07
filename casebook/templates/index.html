@@ -56,7 +56,7 @@
         <div class="sidebar-tools">
           <button class="sidebar-tool-button" id="aiSettingsOpen" type="button" aria-haspopup="dialog"
             aria-controls="aiSettingsDialog">
-            <span id="aiSettingsOpenLabel">Agent &amp; execution tools</span>
+            <span id="aiSettingsOpenLabel">AI settings</span>
             <span aria-hidden="true">⌘</span>
           </button>
         </div>
@@ -318,9 +318,8 @@
   <dialog class="drawer ai-settings-drawer" id="aiSettingsDialog" aria-labelledby="aiSettingsTitle">
     <div class="drawer-header ai-settings-header">
       <div>
-        <p id="aiSettingsSection">Project settings</p>
-        <h2 id="aiSettingsTitle">Agent &amp; execution tools</h2>
-        <p id="aiSettingsSubtitle">Choose the Agent and tools available to this project.</p>
+        <h2 id="aiSettingsTitle">AI settings</h2>
+        <p id="aiSettingsSubtitle">Configure the Agent, browser, and requirements context for AI execution.</p>
       </div>
       <button type="button" class="drawer-close-button" id="aiSettingsClose" aria-label="Close" autofocus></button>
     </div>
@@ -331,8 +330,9 @@
         <h3 id="aiFormTitle"></h3>
         <div id="aiSettingsFields"></div>
         <div class="ai-actions">
+          <button class="outline-button ai-remove-button" id="aiSettingsRemove" type="button" hidden>Remove</button>
           <button class="primary-button" id="aiSettingsSave" type="submit">Save</button>
-          <button class="outline-button" id="aiSettingsDiscard" type="button">Discard draft</button>
+          <button class="outline-button" id="aiSettingsDiscard" type="button">Cancel</button>
         </div>
       </form>
     </div>
