@@ -140,6 +140,10 @@
                   </button>
                   <button class="outline-button renumber-button" id="renumberIdsButton" type="button">ID
                     sorting</button>
+                  <button class="outline-button" id="aiBatchSelectAll" type="button" hidden>Select visible
+                    cases</button>
+                  <button class="primary-button" id="aiBatchOpen" type="button" hidden>Run selected with AI</button>
+                  <button class="outline-button" id="aiBatchLatest" type="button" hidden>Batch results</button>
                 </div>
                 <div class="case-list-tools">
                   <div class="filter-group" id="priorityFilters"></div>
@@ -351,9 +355,23 @@
       <div class="ai-actions" id="aiCaseActions"></div>
     </footer>
   </dialog>
+  <dialog class="drawer ai-settings-drawer" id="aiBatchDialog" aria-labelledby="aiBatchTitle">
+    <header class="drawer-header ai-settings-header">
+      <h2 id="aiBatchTitle">Batch AI execution</h2>
+      <button class="drawer-close-button" id="aiBatchClose" type="button" aria-label="Close" autofocus></button>
+    </header>
+    <div class="plan-drawer-body ai-settings-body">
+      <p id="aiBatchStatus" role="status"></p>
+      <div id="aiBatchContent"></div>
+    </div>
+    <footer class="ai-settings-footer">
+      <div class="ai-actions" id="aiBatchActions"></div>
+    </footer>
+  </dialog>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
   <script src="{{ url_for('static', filename='ai-settings.js') }}"></script>
   <script src="{{ url_for('static', filename='ai-case.js') }}"></script>
+  <script src="{{ url_for('static', filename='ai-batch.js') }}"></script>
 </body>
 
 </html>

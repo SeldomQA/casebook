@@ -20,7 +20,7 @@ class AgentAdapter(Protocol):
     def connect(self, root, entry, local): ...
 
     def execute(self, executable, directory, prompt, schema, environment, cancel,
-                emit: Callable[[str], None], *, run=run_command, lease_fd=None, browser=False): ...
+                emit: Callable[[str], None], *, run=run_command, lease_fd=None, browser=False, batch=False): ...
 
 
 class CodexEvents:
@@ -40,6 +40,7 @@ class CodexEvents:
         self.buffer = bytearray()
         self.failure = None
         self.count = 0
+        self.usage = {}
 
     def feed(self, chunk):
         self.buffer.extend(chunk)
@@ -60,6 +61,10 @@ class CodexEvents:
             self.record("unknown_agent_event")
             return
         kind = event["type"]
+        if kind == "turn.completed" and isinstance(event.get("usage"), dict):
+            self.usage = {key: value for key, value in event["usage"].items()
+                          if key in ("input_tokens", "cached_input_tokens", "output_tokens")
+                          and type(value) is int and value >= 0}
         if kind in ("error", "turn.failed"):
             self.failure = classify_failure(json.dumps(event)) or self.failure
         if kind in ("item.started", "item.completed"):
@@ -117,7 +122,7 @@ class CodexAdapter:
             return ProbeResult("unavailable", "executable_error", installed.version)
 
     def execute(self, executable, directory, prompt, schema, environment, cancel, emit, *,
-                run=run_command, lease_fd=None, browser=False):
+                run=run_command, lease_fd=None, browser=False, batch=False):
         result = directory / "result.json"
         schema_file = directory / "result-schema.json"
         task_file = directory / "task.txt"
@@ -128,6 +133,8 @@ class CodexAdapter:
         env = {key: os.environ[key] for key in keys if key in os.environ}
         env.update(environment)
         module, tool = ("browser_bridge", "browser_step") if browser else ("stdio_bridge", "run_registered_operation")
+        if batch:
+            module, tool = "batch_bridge", "batch_action"
         # This server exposes only the operation approved in Casebook for the current task.
         argv = [executable, "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
                 "--sandbox", "read-only", "--disable", "plugins", "-c", 'web_search="disabled"',
@@ -144,14 +151,16 @@ class CodexAdapter:
                 "--json", "--output-schema", str(schema_file), "--output-last-message", str(result), "-"]
         events = CodexEvents(emit)
         with task_file.open("rb") as stdin:
-            code, output = run(argv, directory, 120, limit=2 * 1024 * 1024,
+            code, output = run(argv, directory, 900 if batch else 120, limit=2 * 1024 * 1024,
                                stdin=stdin, env=env, cancelled=cancel, on_stdout=events.feed,
                                pass_fds=(lease_fd,) if lease_fd is not None else ())
         events.line(events.buffer)
+        if batch and events.usage:
+            (directory / "usage.json").write_text(json.dumps(events.usage), encoding="utf-8")
         if code:
             raise AIError(events.failure or classify_failure(output) or "agent_exit",
                           "Codex did not finish successfully.")
-        if not result.is_file() or result.is_symlink() or result.stat().st_size > 16384:
+        if not result.is_file() or result.is_symlink() or result.stat().st_size > (128 * 1024 if batch else 16384):
             raise AIError("invalid_result", "The Agent did not return a valid result.")
         try:
             return json.loads(result.read_text(encoding="utf-8"))

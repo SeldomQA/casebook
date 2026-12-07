@@ -19,6 +19,7 @@ from .probes import runner_entry
 from .adapters import AGENTS
 from .diagnostics import Diagnostics
 from .case_execution import CaseExecution
+from .batches import CaseBatches
 from .http_tools import http_operation, loopback
 
 
@@ -44,6 +45,7 @@ def create_blueprint(root, cases, runs, broker):
     store = SettingsStore(root)
     diagnostics = Diagnostics(store, http_operation)
     case_execution = CaseExecution(store, cases, runs, diagnostics, http_operation)
+    batches = CaseBatches(case_execution)
     case_lock = Lock()
     token = secrets.token_urlsafe(32)
     pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="casebook-ai")
@@ -287,6 +289,26 @@ def create_blueprint(root, cases, runs, broker):
     def preview_case():
         return jsonify(case_execution.preview(request.get_json(silent=True)))
 
+    @api.post("/api/ai/batches/preview")
+    def preview_batch():
+        return jsonify(batches.preview(request.get_json(silent=True)))
+
+    @api.post("/api/ai/batches")
+    def start_batch():
+        body = mapping(request.get_json(silent=True), "Batch request", ("selection", "inputs", "replace_pending"))
+        with case_lock:
+            result = batches.start(body.get("selection"), body.get("inputs"),
+                                   request.headers.get("Idempotency-Key"), body.get("replace_pending", False))
+        return jsonify(result), 202
+
+    @api.get("/api/ai/batches/<batch_id>")
+    def batch_status(batch_id):
+        return jsonify(batches.get(batch_id))
+
+    @api.post("/api/ai/batches/<batch_id>/stop")
+    def stop_batch(batch_id):
+        return jsonify(batches.stop(batch_id))
+
     @api.post("/api/ai/cases/start")
     def start_case():
         body = mapping(request.get_json(silent=True), "Case request", ("selection", "inputs"))
@@ -295,12 +317,14 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.post("/api/ai/cases/status")
     def case_status():
-        selection = mapping(request.get_json(silent=True), "Case selection", ("run_id", "file_path", "case_id"))
+        body = mapping(request.get_json(silent=True), "Case selection", ("run_id", "file_path", "case_id", "id"))
+        record_id = body.get("id")
+        selection = {key: body.get(key) for key in ("run_id", "file_path", "case_id")}
         values = [selection.get(key) for key in ("run_id", "file_path", "case_id")]
         if any(not isinstance(value, str) or not value for value in values):
             raise AIError("invalid_request", "Select a plan and case.")
         case_execution.case(*values)
-        return jsonify(record=case_execution.status(selection))
+        return jsonify(record=case_execution.read(selection, record_id) if record_id else case_execution.status(selection))
 
     @api.post("/api/ai/cases/review")
     def review_case():

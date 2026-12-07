@@ -35,11 +35,6 @@ async function run() {
     await page.goto(approved.href);
     await page.waitForLoadState();
     await checkPage();
-    if (config.empty_selector && !request.capture) {
-      if (await page.evaluate(selector => !!document.querySelector(selector), config.empty_selector)) {
-        throw new Error("This case requires an empty test list. Existing browser data was left intact.");
-      }
-    }
     await fs.writeFile(file("ego-approved"), "");
   } else {
     try {

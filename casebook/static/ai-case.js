@@ -68,7 +68,7 @@
       paragraph(card, text("Browser target: ", "浏览器目标：") + current.preview.browser_url);
       paragraph(card, text("ego lite uses your current browser session.", "ego lite 将复用当前浏览器的登录态。"));
       if (current.preview.browser_requires_empty) {
-        paragraph(card, text("This case needs an empty test list before it can run.", "此用例执行前要求测试列表为空。"));
+        paragraph(card, text("The Agent will inspect the page and prepare the case prerequisites.", "Agent 将检查现场并准备此用例的前置条件。"));
       }
       if (!current.preview.browser_available) {
         paragraph(card, text("Start Casebook with ego-browser on PATH to run this case.",
@@ -88,7 +88,31 @@
     for (const doc of current.preview.context) paragraph(card, doc.path);
     if (!current.preview.context.length) paragraph(card, text("No linked documents", "暂无关联文档"));
     content.append(card);
-    const launch = () => control(text("Run with Codex", "使用 Codex 执行"), async () => {
+    if (current.preview.history?.length) {
+      const label = document.createElement("label");
+      label.textContent = text("Execution history", "历史执行结果");
+      const history = document.createElement("select");
+      const latest = document.createElement("option");
+      latest.value = "";
+      latest.textContent = text("Latest execution", "最近一次执行");
+      history.append(latest);
+      for (const item of current.preview.history) {
+        const option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = `${item.id.slice(0, 8)} · ${item.status || item.state}`;
+        history.append(option);
+      }
+      history.value = current.preview.history.some(item => item.id === record?.id) ? record.id : "";
+      history.onchange = async () => {
+        try {
+          const result = await post(current, "status", { ...current.selection, ...(history.value ? { id: history.value } : {}) });
+          show(current, result.record);
+        } catch (error) { status.textContent = error.message; }
+      };
+      label.append(history);
+      content.append(label);
+    }
+    const launch = () => control(record ? text("Run again", "再次执行") : text("Run with Codex", "使用 Codex 执行"), async () => {
       const started = await post(current, "start", { selection: current.selection, inputs: current.preview.inputs });
       show(current, started);
     }, true).disabled = !current.preview.codex_available || !current.preview.in_progress
@@ -98,14 +122,15 @@
       poll = setTimeout(async () => {
         try {
           const data = await post(current, "status", current.selection);
-          show(current, data.record);
+          if (data.record?.state === "running") show(current, data.record);
+          else await preview(current);
         } catch (error) {
           if (view === current) status.textContent = error.message;
         }
       }, 850);
       return;
     }
-    if (record?.state === "candidate") {
+    if (record?.candidate) {
       const result = document.createElement("section");
       result.className = "ai-settings-card";
       const candidate = record.candidate;
@@ -113,7 +138,7 @@
         passed: text("Passed", "通过"), failed: text("Failed", "失败"), blocked: text("Blocked", "阻塞"),
       };
       const outcome = document.createElement("h3");
-      outcome.textContent = text("Candidate · ", "候选结果 · ") + labels[candidate.status];
+      outcome.textContent = text("AI result · ", "AI 执行结果 · ") + labels[candidate.status];
       result.append(outcome);
       paragraph(result, candidate.actual_result);
       for (const check of candidate.checks) paragraph(result, check.index + ". " + check.observation);
@@ -144,14 +169,19 @@
         }
         await preview(current);
       };
-      control(text("Reject", "拒绝候选"), () => review(false));
-      control(text("Accept and save", "接受并写入计划"), () => review(true), true)
-        .disabled = !current.preview.in_progress;
-      if (current.preview.browser_url && !record.evidence) launch();
+      if (record.state === "candidate") {
+        control(text("Do not adopt", "不采纳"), () => review(false));
+        control(text("Adopt and save", "采纳并写入计划"), () => review(true), true)
+          .disabled = !current.preview.in_progress;
+      } else {
+        status.textContent = record.state === "accepted" ? text("Adopted and saved to the plan.", "已采纳并写入计划。")
+          : text("Not adopted. You can run again at any time.", "本次结果不采纳，可随时再次执行。");
+      }
+      launch();
       return;
     }
     if (record?.state === "error") status.textContent = record.error;
-    if (record?.state === "accepted") status.textContent = text("Candidate accepted.", "候选结果已写入计划。");
+    if (record?.state === "accepted") status.textContent = text("AI result adopted and saved.", "AI 执行结果已采纳并写入计划。");
     if (!current.preview.codex_available) {
       paragraph(card, text("Codex was not found. Install the CLI or set CODEX_BIN.",
         "未找到 Codex。请安装 CLI 或设置 CODEX_BIN。"));

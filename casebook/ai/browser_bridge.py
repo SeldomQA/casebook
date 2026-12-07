@@ -57,16 +57,19 @@ def run_ego(directory, action, **arguments):
 
 
 class BrowserSession:
-    def __init__(self):
+    def __init__(self, *, max_actions=60, max_observations=24, capture_initial=False):
         self.actions = 0
         self.observations = []
+        self.max_actions = max_actions
+        self.max_observations = max_observations
+        self.capture_initial = capture_initial
 
     def step(self, directory, args):
         action = args.get("action")
         if set(args) - {"action", "selector", "value"} or action not in ACTIONS:
             raise ValueError("Choose a supported browser action.")
         if action in ELEMENT_ACTIONS:
-            if self.actions >= 60:
+            if self.actions >= self.max_actions:
                 raise ValueError("The browser action limit was reached.")
             selector = args.get("selector")
             if not isinstance(selector, str) or not selector or len(selector) > 500:
@@ -80,11 +83,11 @@ class BrowserSession:
             self.actions += 1
             return result
 
-        capture = self.actions > 0
-        if capture and len(self.observations) >= 24:
+        capture = self.actions > 0 or self.capture_initial
+        if capture and len(self.observations) >= self.max_observations:
             raise ValueError("The browser observation limit was reached.")
         (directory / "browser-evidence.json").unlink(missing_ok=True)
-        state = run_ego(directory, action, capture=capture)
+        state = run_ego(directory, action, capture=capture, continuing=self.actions > 0)
         if not self.observations or capture:
             self.observations.append(state)
         if capture:
