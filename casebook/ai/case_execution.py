@@ -475,22 +475,26 @@ class CaseExecution:
             raise AIError("invalid_request", "Select a plan and a case.")
         run, case, key = self.case(*values)
         record = self.read(selection, job_id)
-        if not record or record["id"] != job_id or record["state"] != "candidate":
-            raise AIError("case_changed", "This candidate is no longer pending review.", 409)
+        if (not record or record["id"] != job_id or not record.get("candidate")
+                or record["state"] not in (("candidate", "accepted", "rejected") if accept else ("candidate", "rejected"))):
+            raise AIError("case_changed", "This execution result is unavailable.", 409)
         if accept:
             baseline = {"run_status": run["run"].get("status"), "environment": run["run"].get("environment"),
                         "result": run.get("results", {}).get(key)}
-            if baseline != record["baseline"] or digest(case) != record["case_hash"]:
-                raise AIError("case_changed", "The case or official result changed during execution.", 409)
+            if (baseline["run_status"] != "in_progress" or baseline["environment"] != record["baseline"]["environment"]
+                    or digest(case) != record["case_hash"]):
+                raise AIError("case_changed", "The case, environment or plan changed. Run the case again.", 409)
             candidate = record["candidate"]
             details = [candidate["actual_result"], "", AI_REVIEW_MARKER]
             details.extend(f"{check['index']}. {check['outcome']}: {check['observation']}"
                            for check in candidate["checks"])
             screenshot_id = (record.get("evidence") or {}).get("screenshot_id")
             metadata, target = None, None
-            if screenshot_id is not None:
+            has_attachment = record.get("attachment_id") and any(
+                item.get("id") == record["attachment_id"] for item in (baseline["result"] or {}).get("screenshots", []))
+            if screenshot_id is not None and not has_attachment:
                 source = self.screenshot_path(screenshot_id)
-                attachment_id = uuid.uuid4().hex if record.get("batch_id") else screenshot_id
+                attachment_id = uuid.uuid4().hex
                 stored_name = attachment_id + ".png"
                 relative = Path("test-runs/screenshots") / values[0] / stored_name
                 destination = self.settings.root / relative
@@ -507,8 +511,10 @@ class CaseExecution:
                         target = destination
                         file.write(source.read_bytes())
                 self.runs.update_result(**selection, status=candidate["status"], actual_result="\n".join(details),
-                                        scope=self.cases.scan_dirs, expected_result=record["baseline"]["result"],
+                                        scope=self.cases.scan_dirs, expected_result=baseline["result"],
                                         require_in_progress=True, screenshot=metadata, source="ai")
+                if metadata is not None:
+                    record["attachment_id"] = metadata["id"]
             except (InvalidRunError, RunNotFoundError):
                 if target is not None:
                     target.unlink(missing_ok=True)

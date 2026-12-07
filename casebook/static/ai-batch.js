@@ -6,6 +6,7 @@
   const status = byId("aiBatchStatus");
   const text = (en, zh) => state.language === "zh-CN" ? zh : en;
   const selected = new Map();
+  const reviewMessages = new Map();
   let plan;
   let token;
   let batch;
@@ -77,10 +78,10 @@
       }
     }
     byId("aiBatchSelectAll").hidden = !active;
-    byId("aiBatchSelectAll").textContent = text("Select visible cases", "选择当前可见用例");
+    byId("aiBatchSelectAll").textContent = text("Select all", "全选");
     byId("aiBatchOpen").hidden = !active;
     byId("aiBatchOpen").disabled = !selected.size;
-    byId("aiBatchOpen").textContent = text("Run selected with AI", "AI 批量执行") + ` (${selected.size})`;
+    byId("aiBatchOpen").textContent = text("AI execution", "AI执行") + ` (${selected.size})`;
     byId("aiBatchLatest").hidden = !latest();
     byId("aiBatchLatest").textContent = text("Batch results", "批次结果");
   }
@@ -102,7 +103,7 @@
     content.replaceChildren();
     actions.replaceChildren();
     status.textContent = "";
-    byId("aiBatchTitle").textContent = text("Batch AI execution", "批量 AI 执行");
+    byId("aiBatchTitle").textContent = text("AI execution", "AI执行");
     byId("aiBatchClose").setAttribute("aria-label", text("Close", "关闭"));
     dialog.showModal();
   }
@@ -249,9 +250,32 @@
           card.append(details);
         }
       }
-      if (item.state === "candidate") {
+      if (record?.candidate && ["candidate", "accepted", "rejected"].includes(item.state)) {
+        const messageKey = batch.id + ":" + selectionKey(item.selection);
+        const feedback = document.createElement("p");
+        feedback.className = "ai-batch-review-feedback";
+        feedback.setAttribute("role", "status");
+        const previousMessage = reviewMessages.get(messageKey);
+        if (previousMessage) {
+          feedback.textContent = previousMessage.text;
+          feedback.dataset.kind = previousMessage.kind;
+        }
         const review = async accept => {
-          await request("/api/ai/cases/review", { selection: item.selection, id: record.id, accept });
+          feedback.textContent = text("Saving…", "正在写入…");
+          feedback.dataset.kind = "pending";
+          try {
+            await request("/api/ai/cases/review", { selection: item.selection, id: record.id, accept });
+          } catch (error) {
+            const message = /no longer pending review/i.test(error.message)
+              ? text("Restart Casebook to load the updated result-writing API, then try again.", "当前服务仍使用旧版写入逻辑，请重启 Casebook 后重试。") : error.message;
+            reviewMessages.set(messageKey, { text: message, kind: "error" });
+            feedback.textContent = message;
+            feedback.dataset.kind = "error";
+            return;
+          }
+          reviewMessages.set(messageKey, { kind: "success", text: accept
+            ? text(`Saved ${outcomeLabel(outcome).toLowerCase()} result to the plan.`, `已将${outcomeLabel(outcome)}结果写入计划。`)
+            : text("This result was not adopted.", "本次结果不采纳。") });
           if (accept && state.currentRunId === batch.run_id) {
             state.currentRun = await api("/api/test-runs/" + encodeURIComponent(batch.run_id));
             renderExecutionPanel(); renderFilters(); renderCaseRows();
@@ -259,12 +283,14 @@
           await reload();
         };
         const reviewActions = document.createElement("div");
+        paragraph(card, text("Writing this AI result will replace the current case status and actual result in the plan.",
+          "写入后将覆盖计划中该用例当前的状态和实际结果。"));
         reviewActions.className = "ai-batch-review-actions";
-        button(reviewActions, text("Do not adopt", "不采纳"), () => review(false));
-        const adopt = button(reviewActions, text(`Save ${outcomeLabel(outcome).toLowerCase()} result to plan`,
-          `采纳${outcomeLabel(outcome)}结果并写入计划`), () => review(true), outcome === "passed");
+        if (item.state === "candidate") button(reviewActions, text("Do not adopt", "不采纳"), () => review(false));
+        const adopt = button(reviewActions, text(`Write ${outcomeLabel(outcome).toLowerCase()} result to plan${item.state === "accepted" ? " again" : ""}`,
+          `${item.state === "accepted" ? "重新写入" : "采纳"}${outcomeLabel(outcome)}结果${item.state === "accepted" ? "到计划" : "并写入计划"}`), () => review(true), outcome === "passed");
         adopt.classList.add("ai-batch-adopt--" + outcome);
-        card.append(reviewActions);
+        card.append(reviewActions, feedback);
       }
       content.append(card);
     });

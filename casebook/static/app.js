@@ -14,7 +14,7 @@ const ZH_TRANSLATIONS = {
   "Test plan": "测试计划", "No plan selected": "未选择计划", "Manage plan": "管理计划",
   "Progress": "进度", "Not enabled": "未启用", "No file selected": "未选择文件",
   "Choose a YAML file from the Case Files navigation to review and edit its cases.": "从用例文件导航中选择 YAML 文件以评审和编辑用例。",
-  "ID sorting": "ID 排序", "Execution result filter": "执行结果筛选", "Filter current file": "筛选当前文件",
+  "ID sorting": "ID 排序", "Execution result filter": "执行结果筛选", "Priority filter": "优先级筛选", "Filter current file": "筛选当前文件",
   "Title": "标题", "Priority": "优先级", "Type": "类型", "Tags": "标签", "Plans": "计划", "Actions": "操作",
   "No matching cases": "没有匹配的用例", "Adjust the current file filter and try again.": "请调整当前文件筛选条件后重试。",
   "test execution": "测试执行", "Close test plan drawer": "关闭测试计划抽屉", "Current plan": "当前计划",
@@ -39,7 +39,7 @@ const ZH_TRANSLATIONS = {
   "Preconditions": "前置条件", "Steps": "步骤", "Expected Results": "预期结果", "Execution": "执行信息",
   "Execution status": "执行状态", "Mark": "标记", "Describe what should be updated": "描述需要更新的内容",
   "AI execution": "AI 执行", "AI execution for {id}": "AI 执行 {id}",
-  "AI-executed result": "AI 执行结果", "Share: {percent}": "占比：{percent}",
+  "AI-executed result": "AI 执行结果", "Manually executed result": "人工执行结果", "Manual": "人工", "Share: {percent}": "占比：{percent}",
   "AI execution rate": "AI 执行率",
   "{ai} of {total} cases passed with AI": "计划共 {total} 条，AI 跑通 {ai} 条",
   "Save review": "保存评审", "Actual Result": "实际结果",
@@ -228,10 +228,8 @@ function bindEvents() {
     state.query = els.caseSearch.value.trim().toLowerCase();
     renderCaseRows();
   });
-  els.priorityFilters.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-filter]");
-    if (!button) return;
-    state.filter = button.dataset.filter;
+  els.priorityFilters.addEventListener("change", () => {
+    state.filter = els.priorityFilters.value;
     renderFilters();
     renderCaseRows();
   });
@@ -519,7 +517,7 @@ function applyStaticTranslations() {
     ["fieldExpectedResults", "expected results"], ["fieldAuto", "automated case"],
     ["casePlanSelect", "add to plan"],
   ].forEach(([controlId, key]) => setFormLabel(controlId, key));
-  const tableLabels = ["", "ID", "Title", "Priority", "Type", "Tags", "Plans", "Actions"];
+  const tableLabels = ["", "ID", "Title", "Priority", "Type", "Plans", "Actions"];
   document.querySelectorAll(".case-table-head > span").forEach((node, index) => {
     if (tableLabels[index]) node.textContent = t(tableLabels[index]);
   });
@@ -895,10 +893,14 @@ function runModeLabel(mode) {
   return mode === "retest_unresolved" ? t("Retest") : t("Full");
 }
 
+function executionSource(result) {
+  if (["ai", "manual"].includes(result?.execution_source)) return result.execution_source;
+  if (String(result?.actual_result || "").split(/\r?\n/).includes("Codex candidate accepted by QA")) return "ai";
+  return result?.status && result.status !== "untested" ? "manual" : null;
+}
+
 function isAiPassed(result) {
-  return String(result?.status || "").toLowerCase() === "passed"
-    && (result.execution_source === "ai" || (!result.execution_source
-      && String(result.actual_result || "").split(/\r?\n/).includes("Codex candidate accepted by QA")));
+  return String(result?.status || "").toLowerCase() === "passed" && executionSource(result) === "ai";
 }
 
 function executionShare(count, total) {
@@ -977,16 +979,11 @@ function renderFilters() {
     ["P2", "P2", counts.P2],
     ["needs", t("Mark"), counts.needs],
   ];
-  els.priorityFilters.innerHTML = filters.map(([value, label, count]) => {
-    const active = state.filter === value ? " active" : "";
-    const mark = value === "needs" ? " mark" : "";
-    const priority = ["P0", "P1", "P2"].includes(value) ? ` priority-filter priority-${value.toLowerCase()}` : "";
-    return `
-      <button class="filter-button${active}${mark}${priority}" type="button" data-filter="${value}">
-        <span class="filter-label">${escapeHtml(label)}</span>
-        <span class="filter-count">${escapeHtml(count)}</span>
-      </button>`;
-  }).join("");
+  els.priorityFilters.innerHTML = filters.map(([value, label, count]) =>
+    `<option value="${value}">${escapeHtml(label)} (${count})</option>`
+  ).join("");
+  els.priorityFilters.value = state.filter;
+  els.priorityFilters.setAttribute("aria-label", t("Priority filter"));
   renderExecutionFilter();
 }
 
@@ -1055,10 +1052,6 @@ function renderCaseRows({ preserveInputs = false } = {}) {
       const selected = state.selectedCaseId === caseItem.id;
       const expanded = state.expandedCaseIds.has(caseItem.id);
       const execStatus = executionStatus(caseItem.id);
-      const tags = [
-        ...(caseItem.tags || []).map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`),
-        marked ? `<span class="tag mark-tag">${t("Mark")}</span>` : "",
-      ].join("");
       const description = caseItem.description
         ? `<p class="case-description">${escapeHtml(caseItem.description)}</p>`
         : "";
@@ -1085,7 +1078,6 @@ function renderCaseRows({ preserveInputs = false } = {}) {
               <span class="badge priority-${escapeAttr(caseItem.priority).toLowerCase()}">${escapeHtml(caseItem.priority)}</span>
             </div>
             <div class="case-type-cell">${escapeHtml(caseItem.type)}</div>
-            <div class="case-tags-cell"><div class="tag-list">${tags}</div></div>
             <div class="case-plans-cell">${renderCasePlans(caseItem)}</div>
             <div class="case-actions">
               ${state.currentRun ? renderExecutionActions(caseItem.id, execStatus) : ""}
@@ -1129,6 +1121,10 @@ function renderCasePlans(caseItem) {
 }
 
 function renderCaseDetails(caseItem) {
+  const tags = [
+    ...(caseItem.tags || []).map(tag => `<span class="tag">${escapeHtml(tag)}</span>`),
+    isMarked(caseItem.id) ? `<span class="tag mark-tag">${t("Mark")}</span>` : "",
+  ].join("");
   return `
     <div class="case-details">
       <div class="case-details-card">
@@ -1138,6 +1134,7 @@ function renderCaseDetails(caseItem) {
         </div>
         <div class="case-detail-column">
           ${renderDetailList(t("Expected Results"), caseItem.expected_results, false)}
+      ${tags ? `<section class="detail-section case-details-tags" aria-label="${t("Tags")}"><h5>${detailIcon(t("Tags"))}<span>${t("Tags")}</span></h5><div class="tag-list">${tags}</div></section>` : ""}
         </div>
       </div>
       <div class="case-side-panel">
@@ -1154,7 +1151,8 @@ function renderExecutionActions(caseId, currentStatus) {
     ["deferred", t("Defer")],
   ];
   const disabled = state.currentRun ? "" : " disabled";
-  const aiLabel = t("AI execution for {id}", { id: caseId });
+  const result = executionResult(caseId);
+  const source = executionSource(result);
   return `
     <div class="execution-actions" aria-label="${t("Execution status")}">
       <select class="execution-select status-${escapeAttr(currentStatus)}" data-exec-select="1" data-case-id="${escapeAttr(caseId)}" aria-label="${t("Execution status")}"${disabled}>
@@ -1163,13 +1161,9 @@ function renderExecutionActions(caseId, currentStatus) {
           <option value="${status}"${currentStatus === status ? " selected" : ""}>${label}</option>
         `).join("")}
       </select>
-      ${isAiPassed(executionResult(caseId)) ? `
-        <span class="case-ai-result" aria-label="${t("AI-executed result")}" title="${t("AI-executed result")}">AI</span>` : ""}
-      ${state.currentRun?.run.status === "in_progress" ? `
-        <button class="outline-button case-ai-action" type="button" data-ai-case="${escapeAttr(caseId)}"
-          aria-label="${escapeAttr(aiLabel)}" title="${t("AI execution")}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m10 3 2.3 6.7L19 12l-6.7 2.3L10 21l-2.3-6.7L1 12l6.7-2.3L10 3Z"/><path d="M19 3v6m-3-3h6m-3 10v4m-2-2h4"/></svg>
-        </button>` : ""}
+      ${source ? `<span class="case-ai-result${source === "manual" ? " case-manual-result" : ""}"
+        aria-label="${source === "ai" ? t("AI-executed result") : t("Manually executed result")}">
+        ${source === "ai" ? "AI" : t("Manual")}</span>` : ""}
     </div>`;
 }
 
@@ -1901,6 +1895,9 @@ function fileIcon() {
 }
 
 function detailIcon(title) {
+  if (title === "Tags" || title === t("Tags")) {
+    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 13l-7 7a2 2 0 0 1-3 0L2 12V2h10l8 8a2 2 0 0 1 0 3Z"/><circle cx="7" cy="7" r="1"/></svg>`;
+  }
   if (title === "Preconditions" || title === t("Preconditions")) {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`;
   }

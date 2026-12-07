@@ -252,8 +252,11 @@ class TestRunStore:
                 next_result["execution_source"] = source
             elif existing.get("executed_at"):
                 next_result["executed_at"] = existing.get("executed_at")
-            if not status and (previous_source := execution_source(existing)):
-                next_result["execution_source"] = previous_source
+            if not status:
+                if any(value is not None for value in (notes, actual_result, defects, tester)):
+                    next_result["execution_source"] = source
+                elif previous_source := execution_source(existing):
+                    next_result["execution_source"] = previous_source
 
             if notes is not None:
                 next_result["notes"] = str(notes)
@@ -325,8 +328,7 @@ class TestRunStore:
             }
             if existing.get("executed_at"):
                 next_result["executed_at"] = existing.get("executed_at")
-            if previous_source := execution_source(existing):
-                next_result["execution_source"] = previous_source
+            next_result["execution_source"] = "manual"
 
             results[key] = next_result
             run = data.setdefault("run", {})
@@ -380,6 +382,7 @@ class TestRunStore:
                     if screenshot.get("id") == screenshot_id
                 )
                 result["screenshots"] = kept
+                result["execution_source"] = "manual"
                 result["updated_at"] = self._now()
                 target_key = str(key)
                 target_result = result
