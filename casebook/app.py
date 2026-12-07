@@ -229,7 +229,10 @@ def create_app(
 
     @app.route("/")
     def index() -> ResponseReturnValue:
-        return render_template("index.html", casebook_version=__version__)
+        return render_template(
+            "index.html", casebook_version=__version__,
+            css_revision=(Path(app.static_folder) / "app.css").stat().st_mtime_ns,
+        )
 
     @app.get("/favicon.ico")
     def favicon() -> ResponseReturnValue:

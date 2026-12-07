@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Casebook</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css', v=css_revision) }}">
 </head>
 
 <body>
@@ -21,13 +21,10 @@
           <strong>Casebook</strong>
           <small>Test quality workspace</small>
         </span>
+        <span class="app-bar-version">v{{ casebook_version }}</span>
       </div>
     </div>
     <div class="app-bar-right">
-      <select class="language-toggle" id="languageToggle" aria-label="Select language">
-        <option value="en">English</option>
-        <option value="zh-CN">中文</option>
-      </select>
       <a class="github-link" href="https://github.com/SeldomQA/casebook" target="_blank" rel="noopener noreferrer"
         aria-label="Open SeldomQA casebook on GitHub">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -36,7 +33,10 @@
         </svg>
         <span>GitHub</span>
       </a>
-      <div class="app-bar-version">v{{ casebook_version }}</div>
+      <select class="language-toggle" id="languageToggle" aria-label="Select language">
+        <option value="en">English</option>
+        <option value="zh-CN">中文</option>
+      </select>
     </div>
   </header>
 
@@ -140,13 +140,13 @@
                   </button>
                   <button class="outline-button renumber-button" id="renumberIdsButton" type="button">ID
                     sorting</button>
-                  <button class="outline-button" id="aiBatchSelectAll" type="button" hidden>Select visible
-                    cases</button>
-                  <button class="primary-button" id="aiBatchOpen" type="button" hidden>Run selected with AI</button>
+                  <button class="outline-button" id="aiBatchSelectAll" type="button" hidden>Select all</button>
+                  <button class="primary-button" id="aiBatchOpen" type="button" hidden>AI execution</button>
                   <button class="outline-button" id="aiBatchLatest" type="button" hidden>Batch results</button>
                 </div>
                 <div class="case-list-tools">
-                  <div class="filter-group" id="priorityFilters"></div>
+                  <select class="execution-filter priority-select" id="priorityFilters"
+                    aria-label="Priority filter"></select>
                   <select id="executionFilter" class="execution-filter" aria-label="Execution result filter"
                     hidden></select>
                   <input id="caseSearch" class="search-input" type="search" placeholder="Filter current file">
@@ -159,7 +159,6 @@
               <span>Title</span>
               <span>Priority</span>
               <span>Type</span>
-              <span>Tags</span>
               <span>Plans</span>
               <span>Actions</span>
             </div>
@@ -342,19 +341,6 @@
       <button class="primary-button" id="aiSettingsDone" type="button">Done</button>
     </footer>
   </dialog>
-  <dialog class="drawer ai-settings-drawer" id="aiCaseDialog" aria-labelledby="aiCaseTitle">
-    <header class="drawer-header ai-settings-header">
-      <h2 id="aiCaseTitle">AI execution</h2>
-      <button class="drawer-close-button" id="aiCaseClose" type="button" aria-label="Close" autofocus></button>
-    </header>
-    <div class="plan-drawer-body ai-settings-body">
-      <p id="aiCaseStatus" role="status"></p>
-      <div id="aiCaseContent"></div>
-    </div>
-    <footer class="ai-settings-footer">
-      <div class="ai-actions" id="aiCaseActions"></div>
-    </footer>
-  </dialog>
   <dialog class="drawer ai-settings-drawer" id="aiBatchDialog" aria-labelledby="aiBatchTitle">
     <header class="drawer-header ai-settings-header">
       <h2 id="aiBatchTitle">Batch AI execution</h2>
@@ -370,7 +356,6 @@
   </dialog>
   <script src="{{ url_for('static', filename='app.js') }}"></script>
   <script src="{{ url_for('static', filename='ai-settings.js') }}"></script>
-  <script src="{{ url_for('static', filename='ai-case.js') }}"></script>
   <script src="{{ url_for('static', filename='ai-batch.js') }}"></script>
 </body>
 
