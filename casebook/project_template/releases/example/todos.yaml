@@ -1,0 +1,183 @@
+metadata:
+  module: "Playwright TodoMVC"
+  feature: "待办项目管理"
+  owner: "casebook-demo"
+  last_reviewed: "2026-12-04"
+  tags: [demo, todomvc, ui]
+
+test_cases:
+  - id: "TC_TODOMVC_001"
+    title: "新增一条未完成待办"
+    description: "验证 TODO-01。新建待办应同时更新列表、输入框和计数。"
+    priority: "P0"
+    type: "functional"
+    preconditions:
+      - "在独立空白浏览器上下文打开 https://demo.playwright.dev/todomvc/#/，待办列表为空。"
+    steps:
+      - '在 What needs to be done? 中输入 "整理发布说明"。'
+      - "按 Enter。"
+    expected_results:
+      - '列表中恰好有一条 "整理发布说明"，复选框未勾选。'
+      - "输入框为空，页脚显示 1 item left。"
+    tags: [smoke, create]
+    auto: true
+
+  - id: "TC_TODOMVC_002"
+    title: "校验空白与首尾空格"
+    description: "验证 TODO-02。全空格输入不会产生空白条目，正常标题会去除首尾空格。"
+    priority: "P1"
+    type: "functional"
+    preconditions:
+      - "在独立空白浏览器上下文打开 https://demo.playwright.dev/todomvc/#/，待办列表为空。"
+    steps:
+      - "在新建框中输入三个半角空格。"
+      - "按 Enter。"
+      - '将新建框内容替换为 "  Review checklist  "，保留输入内容两端各两个空格。'
+      - "按 Enter。"
+    expected_results:
+      - "第一次提交后列表仍为空。"
+      - '第二次提交后只有一条待办，标题为 "Review checklist"，标题内部的一个空格保留。'
+      - "页脚显示 1 item left。"
+    tags: [negative, validation]
+    auto: true
+
+  - id: "TC_TODOMVC_003"
+    title: "完成待办后恢复未完成"
+    description: "验证 TODO-03。使用本次新增的待办，在已有数据时仍能核对状态和计数变化。"
+    priority: "P0"
+    type: "functional"
+    preconditions:
+      - "打开 https://demo.playwright.dev/todomvc/#/ 的 All 视图。记录已有待办的标题、勾选状态和未完成数 N。空列表时 N 为 0。"
+      - '新建一条未完成待办，标题为 "核对上线清单-<本次唯一编号>"。确认该标题仅出现一次，页脚未完成数为 N+1。只操作这条临时待办。'
+    steps:
+      - "勾选临时待办的复选框。"
+      - "记录勾选后的复选框、页脚计数和 Clear completed 状态。"
+      - "取消勾选临时待办的复选框。"
+      - "记录取消勾选后的复选框、页脚计数和 Clear completed 状态。"
+      - "将鼠标移到临时待办所在行。"
+      - "点击临时待办所在行的 Delete 按钮。"
+    expected_results:
+      - "勾选后临时待办显示为已完成，未完成数回到 N，Clear completed 可见。"
+      - "取消勾选后临时待办显示为未完成，未完成数为 N+1。若原有列表中有已完成项，Clear completed 仍可见，否则隐藏。"
+      - "删除后只消失本次新增的临时待办。原有待办的标题和勾选状态保持一致，未完成总数恢复为 N。原先为空时，页面恢复为空列表。"
+    tags: [smoke, state-transition]
+    auto: true
+
+  - id: "TC_TODOMVC_004"
+    title: "编辑待办标题并保存"
+    description: "验证 TODO-04。修改标题应更新原条目，完成状态保持一致。"
+    priority: "P1"
+    type: "functional"
+    preconditions:
+      - '在独立浏览器上下文的 https://demo.playwright.dev/todomvc/#/ 中仅创建一条未完成待办 "写总结"。'
+    steps:
+      - '双击 "写总结" 的标题。'
+      - '将编辑框内容替换为 "写发布总结"。'
+      - "按 Enter。"
+    expected_results:
+      - '编辑框关闭，列表只有 "写发布总结" 一条待办，旧标题已消失。'
+      - "该条目未勾选，页脚显示 1 item left。"
+    tags: [edit, keyboard]
+    auto: true
+
+  - id: "TC_TODOMVC_005"
+    title: "按 Escape 取消标题编辑"
+    description: "验证 TODO-04。取消编辑时，未保存的标题不应进入列表。"
+    priority: "P1"
+    type: "ui"
+    preconditions:
+      - '在独立浏览器上下文的 https://demo.playwright.dev/todomvc/#/ 中仅创建一条未完成待办 "原始标题"。'
+    steps:
+      - '双击 "原始标题"。'
+      - '将编辑框内容替换为 "未提交草稿"。'
+      - "按 Escape。"
+    expected_results:
+      - '编辑框关闭，列表只保留 "原始标题"，没有 "未提交草稿"。'
+      - "该条目未勾选，页脚显示 1 item left。"
+    tags: [edit, keyboard, negative]
+    auto: true
+
+  - id: "TC_TODOMVC_006"
+    title: "按完成状态筛选待办"
+    description: "验证 TODO-05。切换列表视图不会修改条目或未完成总数。"
+    priority: "P1"
+    type: "functional"
+    preconditions:
+      - '在独立浏览器上下文打开 https://demo.playwright.dev/todomvc/#/，依次创建 "待处理" 和 "已归档"，只勾选 "已归档"。'
+    steps:
+      - "点击 Active。"
+      - "点击 Completed。"
+      - "点击 All。"
+    expected_results:
+      - 'Active 视图只显示未勾选的 "待处理"。'
+      - 'Completed 视图只显示已勾选的 "已归档"。'
+      - 'All 视图按创建顺序显示 "待处理"、"已归档"，状态保持不变。'
+      - "三个视图的页脚均显示 1 item left。"
+    tags: [filter, data-consistency]
+    auto: true
+
+  - id: "TC_TODOMVC_007"
+    title: "只删除指定待办"
+    description: "验证 TODO-06。删除一条待办时，其余条目和状态应保留。"
+    priority: "P1"
+    type: "functional"
+    preconditions:
+      - '在独立浏览器上下文打开 https://demo.playwright.dev/todomvc/#/，创建未完成的 "保留条目" 和 "删除条目"。'
+    steps:
+      - '将鼠标移到 "删除条目" 所在行。'
+      - "点击该行的删除按钮。"
+    expected_results:
+      - '列表中只保留未勾选的 "保留条目"，"删除条目" 已消失。'
+      - "页脚显示 1 item left。"
+    tags: [delete, data-consistency]
+    auto: true
+
+  - id: "TC_TODOMVC_008"
+    title: "清除已完成并保留未完成"
+    description: "验证 TODO-07。批量清除只作用于已经完成的待办。"
+    priority: "P0"
+    type: "functional"
+    preconditions:
+      - '在独立浏览器上下文打开 https://demo.playwright.dev/todomvc/#/，创建 "继续跟进"、"已结束一"、"已结束二"，只勾选后两条。'
+    steps:
+      - "点击 Clear completed。"
+    expected_results:
+      - '列表中只保留未勾选的 "继续跟进"，另外两条均已删除。'
+      - "页脚仍显示 1 item left，Clear completed 消失。"
+    tags: [smoke, bulk, delete]
+    auto: true
+
+  - id: "TC_TODOMVC_009"
+    title: "批量完成后恢复全部待办"
+    description: "验证 TODO-08。批量切换只改变完成状态。"
+    priority: "P1"
+    type: "functional"
+    preconditions:
+      - '在独立浏览器上下文打开 https://demo.playwright.dev/todomvc/#/，依次创建两条未完成待办 "事项 A"、"事项 B"。'
+    steps:
+      - "点击新建输入框左侧的全选复选框。"
+      - "再次点击该复选框。"
+    expected_results:
+      - "第一次操作后两条待办均已勾选，页脚显示 0 items left。"
+      - "第二次操作后两条待办均未勾选，页脚显示 2 items left。"
+      - '两次操作后均保留两条记录，顺序仍为 "事项 A"、"事项 B"。'
+    tags: [bulk, state-transition]
+    auto: true
+
+  - id: "TC_TODOMVC_010"
+    title: "刷新后保留待办和完成状态"
+    description: "验证 TODO-09。同一浏览器刷新后应恢复列表，包含新编辑的标题和完成状态。"
+    priority: "P0"
+    type: "data-consistency"
+    preconditions:
+      - '在独立浏览器上下文打开 https://demo.playwright.dev/todomvc/#/，依次创建 "日程草案" 和 "已通知"，只勾选 "已通知"。'
+    steps:
+      - '双击 "日程草案" 的标题。'
+      - '将编辑框内容替换为 "确定日程"。'
+      - "按 Enter。"
+      - "刷新当前页面。"
+    expected_results:
+      - '刷新后按顺序显示未勾选的 "确定日程" 和已勾选的 "已通知"。'
+      - '刷新后没有 "日程草案"，页脚显示 1 item left。'
+    tags: [smoke, persistence]
+    auto: true

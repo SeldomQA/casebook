@@ -13,6 +13,7 @@ Use this skill to turn requirements into structured YAML test cases that can be 
 - Read `schema/test-case-schema.json` before writing cases. The schema is the source of truth for required fields, allowed enum values, and extra-field restrictions.
 - Inspect existing files under `releases/` before adding cases. Reuse the local naming style, metadata style, tags, and ID prefix where possible.
 - If updating an existing feature, preserve existing case IDs unless the user explicitly asks to rename or delete them.
+- When present, inspect `.casebook/ai.yaml` for the requirements directory and existing context or executor bindings. Use these as project context; change runtime configuration only when the task calls for it.
 
 ## Output Location
 
@@ -74,6 +75,23 @@ Allowed `type` values are `functional`, `ui`, `security`, `performance`, `access
 - Add performance cases only when the requirement includes volume, latency, export/import size, batch operation, or large-user behavior.
 - Add accessibility or UI cases when the requirement explicitly changes layout, interaction, keyboard flow, copy, empty states, disabled states, or error presentation.
 
+## Execution Readiness
+
+- Keep each case focused on one behavior or coherent state transition. Multiple assertions may verify that behavior; unrelated behaviors should remain separate cases.
+- In `preconditions`, describe the required state and a reproducible way to prepare its data. A prerequisite is setup work, not a reason to stop solely because the initial page or data differs. Distinguish unavailable access or capabilities from state the executor can establish.
+- Prefer cases that can run independently and repeatedly. Use identifiable test data, record relevant baselines, and describe cleanup or restoration in `steps` after the observations have been captured. Do not add `setup`, `cleanup`, or other fields outside the schema.
+- Require an empty environment only when the assertion depends on emptiness. Otherwise, verify the target data and changes relative to the baseline. Do not assume a new tab has isolated storage or that unrelated data may be deleted.
+- Shared setup and related case chains are useful when they reduce repeated work. State intentional relationships using existing case IDs in `description` or `preconditions`; do not silently depend on file order or a previous run's data. Explain how to prepare equivalent data when running a case separately.
+- Define cleanup ownership: which records were created or changed by the test, and what state should be restored. For destructive or global operations, state the test-data scope needed to preserve unrelated data. Observe results before cleanup; keep cleanup verification distinct from the feature assertions.
+
+## Shared Context and Agent Batches
+
+- Keep common business background, environment, access requirements, and execution capabilities in linked requirement documents rather than repeating full documents in every case. Each case should still name its relevant state, data, actions, and assertions.
+- Specify required capabilities according to the scenario: browser interaction, API requests, a local runner, or another available executor. Do not turn every case into a browser case or prescribe a particular tool unless the requirement depends on it.
+- Allow the executor to choose order and group compatible setup, actions, and observations. Every case must remain attributable by ID, with independently verifiable expected results; a shared observation does not automatically prove every related case passed.
+- When intermediate states matter, make their expected results explicit so evidence can be captured before later actions or cleanup change the state. Never relax a business assertion merely to make a batch pass.
+- Generating or reviewing YAML does not itself execute the cases. Keep observed results and execution-source attribution in execution records, not in case definitions.
+
 ## Writing Style
 
 - Write like a test engineer, not like a product summary.
@@ -104,6 +122,7 @@ Allowed `type` values are `functional`, `ui`, `security`, `performance`, `access
 
 - Set `auto: true` when the case is stable, deterministic, and can be checked by API, unit, integration, or reliable UI automation.
 - Set `auto: false` for visual judgment, complex third-party dependency, one-off exploratory behavior, unstable async timing, or cases that need manual review.
+- `auto` describes planned automation suitability, not whether AI has executed or passed the case. A failed or blocked AI attempt does not change the case definition's automation flag by itself.
 
 ## Generation Process
 
@@ -114,6 +133,7 @@ Allowed `type` values are `functional`, `ui`, `security`, `performance`, `access
 5. Preserve comments, field order, inline list style, and existing formatting when editing existing YAML.
 6. Validate the generated YAML against `schema/test-case-schema.json` when a validator is available.
 7. Review the result for duplicate IDs, vague expected results, missing required fields, invalid enum values, and cases that are too broad.
+8. Check that setup, data ownership, related cases, observations, and cleanup allow both an independent run and compatible batch execution where applicable.
 
 ## Quality Checklist
 
@@ -127,3 +147,5 @@ Before finishing, ensure:
 - Expected results include concrete UI/API/data assertions.
 - The generated set covers both expected behavior and meaningful risks.
 - The cases are useful in Casebook without needing the original requirement open beside them.
+- Preconditions describe achievable setup; existing compatible data does not become an automatic blocker.
+- Test-data ownership, cleanup, and any intentional case relationships are clear without relying on a previous execution.

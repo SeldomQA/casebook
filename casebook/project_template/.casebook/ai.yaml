@@ -1,0 +1,16 @@
+version: 1
+default_agent: codex-local
+agents:
+  codex-local:
+    enabled: true
+    label: Codex CLI
+    adapter: codex
+requirements_dir: docs/requirements/todos
+contexts:
+  - id: todomvc
+    case_paths: [releases/example/todos.yaml]
+    browser_url: https://demo.playwright.dev/todomvc/#/
+    required:
+      - docs/requirements/todos/README.md
+      - docs/requirements/todos/functional-requirements.md
+      - docs/requirements/todos/execution-guide.md
