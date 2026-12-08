@@ -4,7 +4,7 @@
       "releases/**/*.yaml"
     ]
   },
-  "editor.formatOnSave": true,
+  "editor.formatOnSave": false,
   "[yaml]": {
     "editor.defaultFormatter": "redhat.vscode-yaml",
     "editor.tabSize": 2

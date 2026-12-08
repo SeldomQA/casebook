@@ -132,13 +132,13 @@ class CasebookCoreTests(unittest.TestCase):
 
             self.assertEqual(result.project_root, project_root.resolve())
             self.assertTrue(
-                (project_root / "docs" / "requirements" / "login.md").exists())
+                (project_root / "docs" / "requirements" / "todos" / "README.md").exists())
             self.assertTrue((project_root / "releases" /
-                            "example" / "login.yaml").exists())
+                            "example" / "todos.yaml").exists())
             self.assertTrue((project_root / "schema" /
                             "test-case-schema.json").exists())
-            self.assertIn(Path("docs/requirements/login.md"), result.created)
-            self.assertIn(Path("releases/example/login.yaml"), result.created)
+            self.assertIn(Path("docs/requirements/todos/README.md"), result.created)
+            self.assertIn(Path("releases/example/todos.yaml"), result.created)
 
     def test_scanner_normalizes_backslash_scan_dirs(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
