@@ -110,6 +110,21 @@ def write_case_file(project_root: Path, relative_path: str, case_count: int) -> 
 
 class CasebookCoreTests(unittest.TestCase):
 
+    def test_manual_edits_replace_ai_execution_source(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = TestRunStore(Path(temp_dir))
+            file_path, case_id = "releases/login.yaml", "TC_LOGIN_001"
+            run = store.create_run("AI plan", ["releases"], case_scope=[store.key(file_path, case_id)])
+            args = (run["run"]["id"], file_path, case_id)
+            ai = store.update_result(*args, status="passed", source="ai", actual_result="Checked the page")
+            self.assertEqual(ai["result"]["execution_source"], "ai")
+            notes = store.update_result(*args, notes="Reviewed")
+            self.assertEqual(notes["result"]["execution_source"], "manual")
+            screenshot = store.add_screenshot(*args, {"id": "shot", "stored_name": "shot.png"})
+            self.assertEqual(screenshot["result"]["execution_source"], "manual")
+            manual = store.update_result(*args, status="failed")
+            self.assertEqual(manual["result"]["execution_source"], "manual")
+
     def test_init_project_creates_scaffold_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             project_root = Path(temp_dir) / "my-casebook"

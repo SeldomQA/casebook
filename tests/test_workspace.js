@@ -70,6 +70,44 @@ function workspace(mode) {
   return { run, rows };
 }
 
+test("AI execution counts confirmed passes against all cases in the selected plan", () => {
+  const { run, rows } = workspace("execution");
+  run('state.currentRun.run.status = "in_progress"; state.expandedCaseIds.clear(); setLanguage("zh-CN");');
+  assert.doesNotMatch(rows.html, /data-ai-case=/);
+  assert.doesNotMatch(rows.html, /class="case-ai-result"/);
+  const legacy = JSON.stringify("实际结果\nCodex candidate accepted by QA\n逐项结果");
+  const percentage = run([
+    'state.currentRun.run.case_scope.push("case#two", "case#three", "case#four", "case#five");',
+    'Object.assign(state.currentRun.results, {',
+    '"releases/login.yaml#TC_LOGIN_001": { status: "passed", execution_source: "ai" },',
+    '"case#two": { status: "blocked", actual_result: ' + legacy + ' },',
+    '"case#three": { status: "passed", execution_source: "manual", actual_result: ' + legacy + ' },',
+    '"case#four": { status: "failed", execution_source: "ai" },',
+    '"outside#four": { status: "passed", execution_source: "ai" },',
+    '}); renderCaseRows(); const stats = testPlanStats(); executionShare(stats.aiPassed, stats.total);',
+  ].join("\n"));
+  assert.equal(percentage, "20.00%");
+  assert.match(rows.html, /class="case-ai-result"[^>]*>\s*AI<\/span>/);
+  run('state.currentRun.results["releases/login.yaml#TC_LOGIN_001"].status = "blocked"; renderCaseRows();');
+  assert.match(rows.html, /class="case-ai-result"[^>]*>\s*AI<\/span>/);
+  run('state.currentRun.results["releases/login.yaml#TC_LOGIN_001"].execution_source = "manual"; renderCaseRows();');
+  assert.match(rows.html, /case-manual-result[^>]*>[\s\S]*?人工<\/span>/);
+  assert.doesNotMatch(rows.html, /data-ai-case=/);
+  assert.equal(run("executionShare(0, 0)"), "0.00%");
+});
+
+test("plan statistic cards share the same count and percentage layout", () => {
+  const { run } = workspace("review");
+  const cards = run(`state.language = "zh-CN"; executionStatsMarkup({total: 10, executed: 4,
+    passed: 3, failed: 0, blocked: 1, deferred: 0, untested: 6, aiPassed: 3});`);
+  const stats = [...cards.matchAll(/status-([\w-]+)[^>]*>\s*<strong>(\d+)<\/strong>\s*<span>[^<]+<\/span>\s*<small>占比：([\d.]+%)<\/small>/g)];
+  assert.deepEqual(stats.map(([, status, count, share]) => [status, count, share]), [
+    ["total", "10", "100.00%"], ["passed", "3", "30.00%"], ["failed", "0", "0.00%"],
+    ["blocked", "1", "10.00%"], ["deferred", "0", "0.00%"], ["untested", "6", "60.00%"],
+    ["ai-share", "3", "30.00%"],
+  ]);
+});
+
 test("language switching preserves unsaved execution evidence and selected files", () => {
   const { run, rows } = workspace("execution");
   const inputs = [...rows.children[0].inputs];
