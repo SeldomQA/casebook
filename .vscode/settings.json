@@ -1,9 +1,4 @@
 {
-  "yaml.schemas": {
-    "./schema/test-case-schema.json": [
-      "releases/**/*.yaml"
-    ]
-  },
   "editor.formatOnSave": false,
   "[yaml]": {
     "editor.defaultFormatter": "redhat.vscode-yaml",

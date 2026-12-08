@@ -232,7 +232,7 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
     .case-table-head,
     .case-summary {{
       display: grid;
-      grid-template-columns: 24px minmax(128px, 170px) minmax(280px, 1fr) 86px 92px minmax(180px, .7fr) minmax(128px, 148px);
+      grid-template-columns: 24px minmax(128px, 170px) minmax(280px, 1fr) 86px 92px minmax(128px, 148px);
       gap: 12px;
       align-items: flex-start;
     }}
@@ -258,12 +258,10 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
       text-align: left;
     }}
     .case-summary:hover {{ background: #fbfcfe; }}
-    .case-main-cell,
-    .case-tags-cell {{ min-width: 0; }}
+    .case-main-cell {{ min-width: 0; }}
     .case-id-cell,
     .case-priority-cell,
     .case-type-cell,
-    .case-tags-cell,
     .case-actions-cell {{ padding-top: 2px; }}
     .toggle {{
       width: 24px;
@@ -364,6 +362,8 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
       flex: 0 0 15px;
       color: #94a3b8;
     }}
+    .case-details-tags {{ display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; min-width: 0; }}
+    .case-details-tags h5 {{ margin: 0; }}
     .detail-section ol,
     .detail-section ul {{
       margin: 0;
@@ -625,7 +625,7 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
     @media (max-width: 1280px) {{
       .case-table-head,
       .case-summary {{
-        grid-template-columns: 24px minmax(120px, 150px) minmax(240px, 1fr) 76px 84px minmax(150px, .6fr) minmax(128px, 140px);
+        grid-template-columns: 24px minmax(120px, 150px) minmax(0, 1fr) 76px 84px minmax(128px, 140px);
         gap: 10px;
       }}
     }}
@@ -644,7 +644,6 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
       .case-main-cell,
       .case-priority-cell,
       .case-type-cell,
-      .case-tags-cell,
       .case-actions-cell {{ grid-column: 2; justify-content: flex-start; }}
       .case-body {{ padding-left: 16px; }}
       .detail-grid {{ grid-template-columns: 1fr; }}
@@ -829,7 +828,6 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
             <span>${{t("Title")}}</span>
             <span>${{t("Priority")}}</span>
             <span>${{t("Type")}}</span>
-            <span>${{t("Tags")}}</span>
             <span>${{t("Actions")}}</span>
           </div>
           <div class="case-list">${{file.cases.map((caseItem) => renderCase(file, caseItem)).join("")}}</div>
@@ -861,7 +859,6 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
               <span class="badge priority-${{escapeAttr(caseItem.priority.toLowerCase())}}">${{escapeHtml(caseItem.priority)}}</span>
             </span>
             <span class="case-type-cell">${{escapeHtml(caseItem.type)}}</span>
-            <span class="case-tags-cell"><span class="tag-list">${{tags}}</span></span>
             <span class="case-actions-cell"><span class="case-action-text">${{t("Review")}}</span></span>
           </button>
           <div class="case-body">
@@ -872,6 +869,7 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
               </div>
               <div class="case-detail-column">
                 ${{detailList("Expected Results", caseItem.expected_results, false)}}
+                ${{tags ? `<section class="detail-section case-details-tags" aria-label="${{t("Tags")}}"><h5>${{detailIcon("Tags")}}<span>${{t("Tags")}}</span></h5><div class="tag-list">${{tags}}</div></section>` : ""}}
               </div>
             </div>
             <aside class="review-panel">
@@ -892,6 +890,9 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
     }}
 
     function detailIcon(title) {{
+      if (title === "Tags") {{
+        return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 13l-7 7a2 2 0 0 1-3 0L2 12V2h10l8 8a2 2 0 0 1 0 3Z"/><circle cx="7" cy="7" r="1"/></svg>`;
+      }}
       if (title === "Preconditions") {{
         return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`;
       }}
