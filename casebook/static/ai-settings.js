@@ -3,6 +3,8 @@
   const open = byId("aiSettingsOpen");
   const dialog = byId("aiSettingsDialog");
   const form = byId("aiSettingsForm");
+  const editor = byId("aiSettingsEditor");
+  const editorStatus = byId("aiSettingsEditorStatus");
   const fields = byId("aiSettingsFields");
   const list = byId("aiSettingsList");
   const status = byId("aiSettingsStatus");
@@ -52,7 +54,7 @@
     none: ["No entries configured.", "暂无配置。"],
     disabled: ["Disabled", "已停用"],
     remove: ["Remove", "移除"],
-    resume: ["The unsaved draft is still below.", "下方保留了未保存的草稿。"],
+    resume: ["There are unsaved changes.", "有尚未保存的修改。"],
   };
   const tr = key => labels[key][byId("languageToggle").value === "zh-CN" ? 1 : 0];
   let config;
@@ -144,6 +146,7 @@
   function describe(group, id, entry) {
     const row = document.createElement("article");
     row.className = "ai-settings-item";
+    row.dataset.entryId = id;
     const info = document.createElement("div");
     const title = document.createElement("strong");
     title.textContent = entry.label || id;
@@ -200,6 +203,7 @@
     byId("aiSettingsFooterNote").textContent = tr("footerNote");
     updateFooter();
     byId("aiSettingsClose").setAttribute("aria-label", tr("close"));
+    byId("aiSettingsEditorClose").setAttribute("aria-label", tr("close"));
     byId("aiSettingsSave").textContent = tr("save");
     byId("aiSettingsDiscard").textContent = tr("discard");
     byId("aiSettingsRemove").textContent = tr("remove");
@@ -213,6 +217,7 @@
     for (const group of ["agents", "browser", "requirements", "tools"]) {
       const section = document.createElement("section");
       section.className = "ai-settings-card";
+      section.dataset.group = group;
       const header = document.createElement("div");
       header.className = "ai-settings-card-header";
       const heading = document.createElement("h3");
@@ -290,6 +295,9 @@
   function updateFooter() {
     byId("aiSettingsDone").textContent = tr(draft || defaultDraft ? "saveReturn" : "done");
     byId("aiSettingsDone").disabled = writing;
+    for (const id of ["aiSettingsDiscard", "aiSettingsRemove", "aiSettingsEditorClose"]) {
+      byId(id).disabled = writing;
+    }
   }
 
   async function probe(group, id, mode, control) {
@@ -337,11 +345,12 @@
 
   function edit(group, id, entry = {}) {
     if (draft) {
-      status.textContent = tr("resume");
-      form.scrollIntoView({ block: "nearest" });
+      editorStatus.textContent = tr("resume");
+      if (!editor.open) editor.showModal();
       return;
     }
     draft = { group, id, entry, revision: config.revision };
+    editorStatus.textContent = "";
     fields.replaceChildren();
     let focus;
     if (group === "browser") {
@@ -365,15 +374,24 @@
     }
     form.hidden = false;
     render();
-    form.scrollIntoView({ block: "nearest" });
+    editor.showModal();
     focus.focus();
   }
 
   function discard() {
+    const origin = draft;
     draft = undefined;
+    if (editor.open) editor.close();
+    editorStatus.textContent = "";
     fields.replaceChildren();
     form.hidden = true;
     render();
+    if (dialog.open && origin) {
+      const section = [...list.children].find(node => node.dataset.group === origin.group);
+      const row = origin.id && [...(section?.querySelectorAll(".ai-settings-item") || [])]
+        .find(node => node.dataset.entryId === origin.id);
+      (row?.querySelector("button") || section?.querySelector("button"))?.focus();
+    }
   }
 
   async function submit(remove = false, close = false) {
@@ -421,8 +439,7 @@
       if (dialog.open && group === "agents") updateConnection();
       if (dialog.open && group === "browser") updateBrowserConnection();
     } catch (error) {
-      status.textContent = error.message;
-      if (draft) form.scrollIntoView({ block: "nearest" });
+      editorStatus.textContent = error.message;
     } finally {
       writing = false;
       updateFooter();
@@ -467,11 +484,22 @@
   dialog.addEventListener("close", () => {
     connection = undefined;
     browserConnection = undefined;
+    if (draft) discard();
     open.focus();
   });
-  byId("aiSettingsDiscard").onclick = discard;
+  byId("aiSettingsDiscard").onclick = () => { if (!writing) discard(); };
+  byId("aiSettingsEditorClose").onclick = () => { if (!writing) discard(); };
+  editor.addEventListener("cancel", event => {
+    event.preventDefault();
+    if (!writing) discard();
+  });
   byId("aiSettingsRemove").onclick = () => submit(true);
   form.onsubmit = event => { event.preventDefault(); submit(); };
   byId("languageToggle").addEventListener("change", render);
-  render();
+  // app.js restores the saved language in its earlier DOMContentLoaded handler.
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", render, { once: true });
+  } else {
+    render();
+  }
 })();

@@ -326,20 +326,26 @@
     <div class="plan-drawer-body ai-settings-body">
       <p id="aiSettingsStatus" role="status"></p>
       <div id="aiSettingsList"></div>
-      <form id="aiSettingsForm" class="ai-settings-card" hidden>
-        <h3 id="aiFormTitle"></h3>
-        <div id="aiSettingsFields"></div>
-        <div class="ai-actions">
-          <button class="outline-button ai-remove-button" id="aiSettingsRemove" type="button" hidden>Remove</button>
-          <button class="primary-button" id="aiSettingsSave" type="submit">Save</button>
-          <button class="outline-button" id="aiSettingsDiscard" type="button">Cancel</button>
-        </div>
-      </form>
     </div>
     <footer class="ai-settings-footer">
       <p id="aiSettingsFooterNote">API tools run without a browser.</p>
       <button class="primary-button" id="aiSettingsDone" type="button">Done</button>
     </footer>
+  </dialog>
+  <dialog class="ai-settings-editor" id="aiSettingsEditor" aria-labelledby="aiFormTitle">
+    <form id="aiSettingsForm" class="ai-settings-body" hidden>
+      <header class="ai-settings-editor-header">
+        <h3 id="aiFormTitle"></h3>
+        <button class="drawer-close-button" id="aiSettingsEditorClose" type="button" aria-label="Close"></button>
+      </header>
+      <p id="aiSettingsEditorStatus" role="alert"></p>
+      <div id="aiSettingsFields"></div>
+      <div class="ai-actions">
+        <button class="outline-button ai-remove-button" id="aiSettingsRemove" type="button" hidden>Remove</button>
+        <button class="primary-button" id="aiSettingsSave" type="submit">Save</button>
+        <button class="outline-button" id="aiSettingsDiscard" type="button">Cancel</button>
+      </div>
+    </form>
   </dialog>
   <dialog class="drawer ai-settings-drawer" id="aiBatchDialog" aria-labelledby="aiBatchTitle">
     <header class="drawer-header ai-settings-header">

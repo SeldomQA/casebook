@@ -4103,3 +4103,47 @@ body.sidebar-collapsed .sidebar-tools {
 #aiSettingsRemove[hidden] {
   display: none;
 }
+
+.ai-settings-editor {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+  color: var(--text);
+  box-shadow: 0 24px 72px rgba(16, 39, 74, .24);
+}
+
+.ai-settings-editor::backdrop {
+  background: rgba(15, 30, 53, .32);
+}
+
+.ai-settings-editor form {
+  padding: 24px;
+}
+
+.ai-settings-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.ai-settings-editor-header h3 {
+  margin: 0;
+  color: #31577e;
+  font-size: 18px;
+}
+
+#aiSettingsEditorStatus:empty {
+  display: none;
+}
+
+#aiSettingsEditorStatus {
+  color: #c33246;
+  overflow-wrap: anywhere;
+}
