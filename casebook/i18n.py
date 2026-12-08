@@ -22,6 +22,8 @@ ZH_TRANSLATIONS = {
     "Pass Rate": "通过率", "Issues": "问题",
     "Expand execution details": "展开执行详情",
     "Total Cases": "用例总数", "Executed": "已执行",
+    "AI Executed": "AI 执行数",
+    "Manual": "人工", "AI-executed result": "AI 执行结果", "Manually executed result": "人工执行结果",
     "Passed": "通过", "Failed": "失败", "Blocked": "阻塞",
     "Deferred": "延期", "Untested": "未测试",
     "failed": "失败", "blocked": "阻塞",

@@ -26,7 +26,8 @@ def init_project(project_path: str | Path, force: bool = False) -> ProjectInitRe
     """Create or update a Casebook project from bundled scaffold files."""
     project_root = Path(project_path).expanduser().resolve()
     if project_root.exists() and not project_root.is_dir():
-        raise ProjectInitError(f"Target exists and is not a directory: {project_root}")
+        raise ProjectInitError(
+            f"Target exists and is not a directory: {project_root}")
 
     project_root.mkdir(parents=True, exist_ok=True)
     created: list[Path] = []

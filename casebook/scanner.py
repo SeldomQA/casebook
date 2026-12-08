@@ -128,7 +128,8 @@ class CasebookStore:
 
             with self._lock:
                 self._entries = entries
-                self._entries_by_path = {entry["path"]: entry for entry in entries}
+                self._entries_by_path = {
+                    entry["path"]: entry for entry in entries}
                 self.version += 1
                 return self.summary()
 
@@ -150,7 +151,8 @@ class CasebookStore:
         if not isinstance(metadata, dict):
             metadata = {}
 
-        cases = [case_to_api(case or {}, index) for index, case in enumerate(test_cases)]
+        cases = [case_to_api(case or {}, index)
+                 for index, case in enumerate(test_cases)]
         entry = {
             "path": rel_path,
             "parts": rel_path.split("/"),
@@ -253,7 +255,8 @@ class CasebookStore:
                     "count": count,
                     "children": child_items,
                 })
-        items.sort(key=lambda item: (0 if item["type"] == "dir" else 1, item["name"]))
+        items.sort(key=lambda item: (
+            0 if item["type"] == "dir" else 1, item["name"]))
         return items
 
     def _tree_count(self, item: dict[str, Any]) -> int:

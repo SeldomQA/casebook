@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .i18n import normalize_language, translate
+from .runs import execution_source
 from .scanner import CasebookStore
 
 
@@ -54,6 +55,7 @@ class CaseRecord:
     defects: list[str]
     screenshots: list[dict[str, Any]]
     executed_at: str
+    execution_source: str | None = None
 
 
 def generate_report(
@@ -424,7 +426,7 @@ def render_report_html(data: dict[str, Any], language: str = "en") -> str:
     .screenshots {{ min-width: 110px; max-width: 200px; color: #59718e; }}
     .empty {{ padding: 22px 20px; font-size: 12px; }}
     .execution-list-card {{ overflow: hidden; }}
-    .execution-list-head,.execution-summary {{ display: grid; grid-template-columns: 28px minmax(130px,170px) minmax(280px,1fr) 76px 104px; gap: 12px; align-items: start; }}
+    .execution-list-head,.execution-summary {{ display: grid; grid-template-columns: 28px minmax(130px,170px) minmax(280px,1fr) 76px 148px; gap: 12px; align-items: start; }}
     .execution-list-head {{ border-bottom: 1px solid var(--line); background: #f7faff; color: #8da0b8; font-size: 9px; font-weight: 900; letter-spacing: .08em; padding: 10px 16px; text-transform: uppercase; }}
     .execution-case {{ border-bottom: 1px solid var(--line-soft); background: #fff; }}
     .execution-case:last-child {{ border-bottom: 0; }}
@@ -441,13 +443,18 @@ def render_report_html(data: dict[str, Any], language: str = "en") -> str:
     .execution-summary .priority-p1 {{ border-color: #eee3c8; background: #fffaf0; color: #aa8750; }}
     .execution-summary .priority-p2 {{ border-color: #d4e8e9; background: #f3fbfb; color: #5d999c; }}
     .execution-summary .result-pill {{ min-width: 84px; font-size: 11px; padding: 6px 10px; }}
+    .execution-result {{ display: inline-flex; align-items: center; gap: 6px; }}
+    .execution-source {{ flex-shrink: 0; border-radius: 5px; background: var(--blue-soft); color: var(--blue); font-size: 10px; font-weight: 800; line-height: 1.2; padding: 4px 6px; white-space: nowrap; }}
+    .execution-source.manual {{ background: #eef2f7; color: #607995; }}
     .result-passed {{ background: #eaf9f2; color: var(--passed); }}
     .result-failed {{ background: #fff0f1; color: var(--failed); }}
     .result-blocked {{ background: #fff6e8; color: #df8d18; }}
     .result-deferred {{ background: #f3edff; color: var(--deferred); }}
     .result-untested {{ background: #eef2f7; color: #7087a3; }}
-    .execution-detail {{ display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; border-top: 1px solid var(--line-soft); background: #f8fbff; padding: 14px 16px 16px 56px; }}
+    .execution-detail {{ display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; border-top: 1px solid var(--line-soft); background: #f8fbff; padding: 14px 16px 16px 56px; }}
     .execution-detail[hidden] {{ display: none; }}
+    .execution-detail-meta {{ grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; }}
+    .execution-detail-column {{ display: flex; flex-direction: column; gap: 14px; min-width: 0; }}
     .detail-item {{ min-width: 0; }}
     .detail-item.wide {{ grid-column: 1 / -1; }}
     .detail-item span {{ display: block; margin-bottom: 5px; color: #91a2b7; font-size: 9px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; }}
@@ -461,8 +468,7 @@ def render_report_html(data: dict[str, Any], language: str = "en") -> str:
       .plan-info-item:nth-child(4n+1) {{ border-left: 1px solid var(--line-soft); }}
       .plan-info-item:nth-child(2n+1) {{ border-left: 0; }}
       .insight-grid,.focus-grid {{ grid-template-columns: 1fr; }}
-      .execution-list-head,.execution-summary {{ grid-template-columns: 28px minmax(120px,150px) minmax(220px,1fr) 68px 92px; gap: 9px; }}
-      .execution-detail {{ grid-template-columns: repeat(2,minmax(0,1fr)); }}
+      .execution-list-head,.execution-summary {{ grid-template-columns: 28px minmax(120px,150px) minmax(0,1fr) 68px 148px; gap: 9px; }}
     }}
     @media (max-width:640px) {{
       .hero {{ grid-template-columns: 1fr; padding: 24px 20px; }}
@@ -471,10 +477,11 @@ def render_report_html(data: dict[str, Any], language: str = "en") -> str:
       .plan-info {{ grid-template-columns: 1fr; }}
       .plan-info-item {{ border-left: 0 !important; }}
       .section-heading,.footer {{ align-items: flex-start; flex-direction: column; gap: 4px; }}
-      .execution-list-head,.execution-summary {{ grid-template-columns: 24px minmax(0,1fr) 84px; }}
+      .execution-list-head,.execution-summary {{ grid-template-columns: 24px minmax(0,1fr) 148px; }}
       .execution-list-head > :nth-child(2),.execution-summary > :nth-child(2) {{ display: none; }}
       .execution-list-head > :nth-child(4),.execution-summary > :nth-child(4) {{ display: none; }}
       .execution-detail {{ grid-template-columns: 1fr; padding-left: 50px; }}
+      .execution-detail-meta {{ grid-template-columns: 1fr; }}
       .detail-item.wide {{ grid-column: 1; }}
     }}
   </style>
@@ -515,7 +522,7 @@ def render_report_html(data: dict[str, Any], language: str = "en") -> str:
       </div>
       <div class="card stats-grid">
         {_stat(t("Total Cases"), stats["total"], "total")}
-        {_stat(t("Executed"), stats["executed"], "executed")}
+        {_stat(t("AI Executed"), stats["ai_passed"], "ai-executed")}
         {_stat(t("Passed"), stats["passed"], "passed")}
         {_stat(t("Failed"), stats["failed"], "failed")}
         {_stat(t("Blocked"), stats["blocked"], "blocked")}
@@ -713,14 +720,16 @@ def _record_from_case(
         defects=_normalize_defects(result.get("defects")),
         screenshots=_normalize_screenshots(result.get("screenshots")),
         executed_at=str(result.get("executed_at") or ""),
+        execution_source=execution_source(result),
     )
 
 
 def _build_stats(records: list[CaseRecord]) -> dict[str, int]:
-    """Count execution statuses for the overview section."""
+    """Count scoped results and AI-confirmed passes using the workbench's attribution rules."""
     stats = {
         "total": len(records),
         "executed": 0,
+        "ai_passed": 0,
         "passed": 0,
         "failed": 0,
         "blocked": 0,
@@ -731,6 +740,9 @@ def _build_stats(records: list[CaseRecord]) -> dict[str, int]:
         stats[record.status] += 1
         if record.status != "untested":
             stats["executed"] += 1
+        # An AI attempt only contributes to coverage when it actually passed.
+        if record.status == "passed" and record.execution_source == "ai":
+            stats["ai_passed"] += 1
     return stats
 
 
@@ -857,6 +869,15 @@ def _execution_detail_row(record: CaseRecord, index: int, language: str = "en") 
     priority_class = f"priority-{_html(record.priority.lower())}"
     status = record.status if record.status in EXECUTION_STATUS_LABELS else "untested"
     status_label = t(EXECUTION_STATUS_LABELS.get(status, status.title()))
+    source_badge = ""
+    # Attribution is independent of pass/fail; do not guess a source for old unmarked results.
+    if record.execution_source in ("ai", "manual"):
+        source_label = "AI" if record.execution_source == "ai" else t("Manual")
+        source_title = t("AI-executed result" if record.execution_source == "ai" else "Manually executed result")
+        source_badge = (
+            f'<span class="execution-source {record.execution_source}" '
+            f'aria-label="{_html(source_title)}" title="{_html(source_title)}">{_html(source_label)}</span>'
+        )
     return f"""
       <article class="execution-case">
         <div class="execution-summary">
@@ -868,15 +889,21 @@ def _execution_detail_row(record: CaseRecord, index: int, language: str = "en") 
             <small>{_html(record.case_type or t("Test case"))}</small>
           </div>
           <span><span class="priority {priority_class}">{_html(record.priority)}</span></span>
-          <span><span class="result-pill result-{_html(status)}">{_html(status_label)}</span></span>
+          <span class="execution-result"><span class="result-pill result-{_html(status)}">{_html(status_label)}</span>{source_badge}</span>
         </div>
         <div class="execution-detail" id="{detail_id}" hidden>
-          {_detail_item(t("File"), _html(record.file_path), True)}
-          {_detail_item(t("Notes"), _html(record.notes or "--"))}
-          {_detail_item(t("Actual Result"), _html(record.actual_result or "--"))}
-          {_detail_item(t("Defects"), _defects_html(record.defects))}
-          {_detail_item(t("Screenshots"), _screenshots_text(record.screenshots, embed=True))}
-          {_detail_item(t("Executed At"), _html(record.executed_at or "--"))}
+          <div class="execution-detail-meta">
+            {_detail_item(t("File"), _html(record.file_path))}
+            {_detail_item(t("Executed At"), _html(record.executed_at or "--"))}
+          </div>
+          <div class="execution-detail-column">
+            {_detail_item(t("Notes"), _html(record.notes or "--"))}
+            {_detail_item(t("Screenshots"), _screenshots_text(record.screenshots, embed=True))}
+          </div>
+          <div class="execution-detail-column execution-detail-results">
+            {_detail_item(t("Actual Result"), _html(record.actual_result or "--"))}
+            {_detail_item(t("Defects"), _defects_html(record.defects))}
+          </div>
         </div>
       </article>
     """
