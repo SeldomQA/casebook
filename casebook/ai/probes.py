@@ -12,6 +12,7 @@ from .contracts import AIError, ProbeResult
 
 
 def run_command(argv, cwd, timeout, limit=128 * 1024, *, stdin=None, env=None, cancelled=lambda: False, on_stdout=None, pass_fds=()):
+    """Run an argument vector with bounded output, a deadline, and process-group cancellation."""
     deadline = time.monotonic() + timeout
     with subprocess.Popen(argv, cwd=cwd, stdin=stdin or subprocess.DEVNULL, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE if on_stdout else subprocess.STDOUT, start_new_session=True,
@@ -20,15 +21,18 @@ def run_command(argv, cwd, timeout, limit=128 * 1024, *, stdin=None, env=None, c
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ, True)
                 if process.stderr:
-                    selector.register(process.stderr, selectors.EVENT_READ, False)
+                    selector.register(
+                        process.stderr, selectors.EVENT_READ, False)
                 output = bytearray()
                 received = 0
                 while selector.get_map():
                     remaining = deadline - time.monotonic()
                     if cancelled():
-                        raise AIError("cancelled", "The command was cancelled.")
+                        raise AIError(
+                            "cancelled", "The command was cancelled.")
                     if remaining <= 0:
-                        raise AIError("timeout", "The local command timed out.")
+                        raise AIError(
+                            "timeout", "The local command timed out.")
                     for stream, _ in selector.select(min(remaining, .2)):
                         chunk = os.read(stream.fd, 8192)
                         if not chunk:
@@ -36,7 +40,8 @@ def run_command(argv, cwd, timeout, limit=128 * 1024, *, stdin=None, env=None, c
                             continue
                         received += len(chunk)
                         if received > limit:
-                            raise AIError("output_limit", "The local command exceeded the output limit.")
+                            raise AIError(
+                                "output_limit", "The local command exceeded the output limit.")
                         # With an observer, keep stderr for classification and stream stdout separately.
                         if stream.data and on_stdout:
                             on_stdout(chunk)
@@ -59,6 +64,7 @@ def run_command(argv, cwd, timeout, limit=128 * 1024, *, stdin=None, env=None, c
 
 
 def codex_path(override=None):
+    """Prefer an explicit executable, then the environment, bundled apps, and PATH."""
     if override:
         return override
     if os.environ.get("CODEX_BIN"):
@@ -73,6 +79,7 @@ def codex_path(override=None):
 
 
 def probe_agent(root, entry, local):
+    """Check CLI installation and required flags without starting a QA execution."""
     if not entry.get("enabled", True):
         return ProbeResult("disabled", "disabled")
     if os.name != "posix":
@@ -82,7 +89,8 @@ def probe_agent(root, entry, local):
         return ProbeResult("unavailable", "executable_missing")
     try:
         code, output = run_command([executable, "--version"], root, 3)
-        version = next((line for line in output.splitlines() if line.startswith("codex-cli ")), None)
+        version = next((line for line in output.splitlines()
+                       if line.startswith("codex-cli ")), None)
         if code or not version or len(version) > 128:
             return ProbeResult("unavailable", "unexpected_executable")
         code, help_text = run_command([executable, "exec", "--help"], root, 3)
@@ -96,13 +104,17 @@ def probe_agent(root, entry, local):
 
 
 def runner_entry(root, tool, local):
+    """Resolve an executable Python interpreter and an existing project-local test target."""
     entry = local.get("entrypoints", {}).get(tool["entrypoint_ref"])
     if not entry:
-        raise AIError("entrypoint_missing", "Configure the runner entrypoint in ai-local.yaml.")
+        raise AIError("entrypoint_missing",
+                      "Configure the runner entrypoint in ai-local.yaml.")
     python = Path(entry["python"])
     target = (root / entry["target"]).resolve()
     if not python.is_file() or not os.access(python, os.X_OK):
-        raise AIError("executable_missing", "The configured Python executable is unavailable.")
+        raise AIError("executable_missing",
+                      "The configured Python executable is unavailable.")
     if Path(entry["target"]).is_absolute() or not target.is_relative_to(root) or not target.exists():
-        raise AIError("invalid_target", "The runner target must exist inside the project.")
+        raise AIError("invalid_target",
+                      "The runner target must exist inside the project.")
     return python, target

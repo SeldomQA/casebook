@@ -1,3 +1,6 @@
+// Plan-scoped selection and polling for one shared-context Agent batch.
+// Execution outcomes and writing a result to the plan are separate states.
+
 (() => {
   const byId = id => document.getElementById(id);
   const dialog = byId("aiBatchDialog");
@@ -14,12 +17,18 @@
   let session = 0;
   const storageKey = () => "casebook-ai-batch:" + state.currentRunId;
   const selectionKey = value => value.file_path + "#" + value.case_id;
+
+  /** Recover the last batch for the selected plan, tolerating disabled local storage. */
   function latest() {
     try { return localStorage.getItem(storageKey()); } catch { return null; }
   }
+
+  /** Persist batch identity per plan so a drawer can reconnect after reload. */
   function remember(id) {
-    try { localStorage.setItem(storageKey(), id); } catch {}
+    try { localStorage.setItem(storageKey(), id); } catch { }
   }
+
+  /** Use the current AI token for mutations and surface server errors to the drawer. */
   async function request(path, body, headers = {}) {
     const response = await fetch(path, body === undefined ? {} : {
       method: "POST", headers: { "Content-Type": "application/json", "X-Casebook-AI-Token": token, ...headers },
@@ -29,11 +38,15 @@
     if (!response.ok) throw new Error(data.error || response.statusText);
     return data;
   }
+
+  /** Append Agent observations as text so evidence cannot inject HTML. */
   function paragraph(parent, value) {
     const node = document.createElement("p");
     node.textContent = value;
     parent.append(node);
   }
+
+  /** Disable an action only while its request is pending and restore it on failure. */
   function button(parent, title, action, primary = false) {
     const control = document.createElement("button");
     control.type = "button";
@@ -47,6 +60,8 @@
     parent.append(control);
     return control;
   }
+
+  /** Drop selections from a previous plan and synchronize visible row checkboxes. */
   function refreshSelection() {
     if (plan !== state.currentRunId) {
       selected.clear();
@@ -85,6 +100,7 @@
     byId("aiBatchLatest").hidden = !latest();
     byId("aiBatchLatest").textContent = text("Batch results", "批次结果");
   }
+
   new MutationObserver(refreshSelection).observe(byId("caseRows"), { childList: true });
   byId("languageToggle").addEventListener("change", refreshSelection);
   byId("aiBatchSelectAll").onclick = () => {
@@ -96,6 +112,7 @@
     }
   };
 
+  /** Load the AI token and reconnect to the remembered batch for the selected plan. */
   async function open() {
     clearTimeout(timer);
     session += 1;
@@ -107,6 +124,8 @@
     byId("aiBatchClose").setAttribute("aria-label", text("Close", "关闭"));
     dialog.showModal();
   }
+
+  /** Preview shared inputs once before launching an idempotent Agent batch. */
   async function previewBatch(selection) {
     clearTimeout(timer);
     session += 1;
@@ -144,21 +163,30 @@
       await previewBatch({ run_id: state.currentRunId, cases: [...selected.values()] });
     } catch (error) { status.textContent = error.message; }
   };
+
+  /** Localize execution outcomes independently of result-writing state. */
   function outcomeLabel(value) {
-    return ({ queued: text("Queued", "排队中"), running: text("Running", "执行中"),
+    return ({
+      queued: text("Queued", "排队中"), running: text("Running", "执行中"),
       passed: text("Passed", "通过"), failed: text("Failed", "失败"), blocked: text("Blocked", "阻塞"),
       error: text("Error", "错误"), cancelled: text("Not executed", "未执行"),
-      interrupted: text("Interrupted", "已中断") })[value] || text("No result", "暂无结果");
+      interrupted: text("Interrupted", "已中断")
+    })[value] || text("No result", "暂无结果");
   }
+
+  /** Prefer the actual candidate outcome over accepted/rejected review metadata. */
   function outcomeFor(item) {
     return item.record?.candidate?.status || item.state;
   }
+  /** Render a styled status tag using text content rather than Agent-generated markup. */
   function badge(parent, value, label = outcomeLabel(value)) {
     const node = document.createElement("span");
     node.className = "ai-batch-tag ai-batch-tag--" + value;
     node.textContent = label;
     parent.append(node);
   }
+
+  /** Show per-case outcomes and evidence while preserving expanded cards during polling. */
   function renderBatch() {
     clearTimeout(timer);
     const expanded = new Set([...content.querySelectorAll("details[open]")].map(node => node.dataset.key));
@@ -170,8 +198,10 @@
       const outcome = outcomeFor(item);
       if (Object.hasOwn(outcomes, outcome)) outcomes[outcome] += 1;
     }
-    const batchStates = { running: text("Running", "执行中"), completed: text("Batch finished", "批次已结束"),
-      stopped: text("Stopped", "已停止后续执行"), interrupted: text("Interrupted", "执行已中断") };
+    const batchStates = {
+      running: text("Running", "执行中"), completed: text("Batch finished", "批次已结束"),
+      stopped: text("Stopped", "已停止后续执行"), interrupted: text("Interrupted", "执行已中断")
+    };
     status.replaceChildren();
     const count = document.createElement("span");
     count.textContent = text("Processed", "已处理") + ` ${done} / ${batch.items.length}`;
@@ -273,9 +303,11 @@
             feedback.dataset.kind = "error";
             return;
           }
-          reviewMessages.set(messageKey, { kind: "success", text: accept
-            ? text(`Saved ${outcomeLabel(outcome).toLowerCase()} result to the plan.`, `已将${outcomeLabel(outcome)}结果写入计划。`)
-            : text("This result was not adopted.", "本次结果不采纳。") });
+          reviewMessages.set(messageKey, {
+            kind: "success", text: accept
+              ? text(`Saved ${outcomeLabel(outcome).toLowerCase()} result to the plan.`, `已将${outcomeLabel(outcome)}结果写入计划。`)
+              : text("This result was not adopted.", "本次结果不采纳。")
+          });
           if (accept && state.currentRunId === batch.run_id) {
             state.currentRun = await api("/api/test-runs/" + encodeURIComponent(batch.run_id));
             renderExecutionPanel(); renderFilters(); renderCaseRows();
@@ -297,9 +329,9 @@
     if (batch.state === "running") {
       button(actions, batch.stop_requested ? text("Stopping", "正在停止")
         : text("Stop batch", "停止批次"), async () => {
-        batch = await request(`/api/ai/batches/${batch.id}/stop`, {});
-        renderBatch();
-      }).disabled = batch.stop_requested;
+          batch = await request(`/api/ai/batches/${batch.id}/stop`, {});
+          renderBatch();
+        }).disabled = batch.stop_requested;
       const version = session;
       timer = setTimeout(() => {
         if (dialog.open && version === session) reload().catch(error => { status.textContent = error.message; });
@@ -322,6 +354,8 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
   }
+
+  /** Reload the current batch and schedule another poll only while it is running. */
   async function reload() {
     const version = session;
     const current = batch.id;
@@ -331,6 +365,7 @@
       renderBatch();
     }
   }
+
   byId("aiBatchLatest").onclick = async () => {
     try {
       const id = latest();

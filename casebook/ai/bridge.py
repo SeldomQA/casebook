@@ -10,6 +10,7 @@ from urllib.error import URLError
 
 
 def call_registered_operation(tool_id=None, operation_id=None, input_file=None, call_id=None):
+    """Call the local diagnostic gateway using its task token and bounded project-approved input."""
     url = os.environ.get("CASEBOOK_DIAGNOSTIC_URL", "")
     token = os.environ.get("CASEBOOK_DIAGNOSTIC_TOKEN", "")
     target = urlsplit(url)
@@ -28,7 +29,8 @@ def call_registered_operation(tool_id=None, operation_id=None, input_file=None, 
             source = Path(input_file)
             source = source if source.is_absolute() else Path.cwd() / source
             if source != source.resolve() or not source.is_relative_to(root) or not source.is_file():
-                raise ValueError("Input must be a regular file inside the diagnostic directory.")
+                raise ValueError(
+                    "Input must be a regular file inside the diagnostic directory.")
             with source.open("rb") as file:
                 raw = file.read(16385)
             if len(raw) > 16384:
@@ -45,4 +47,5 @@ def call_registered_operation(tool_id=None, operation_id=None, input_file=None, 
         with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=60) as response:
             return json.loads(response.read(64 * 1024))
     except (OSError, URLError, ValueError):
-        raise ValueError("The Casebook tool bridge could not complete the call.") from None
+        raise ValueError(
+            "The Casebook tool bridge could not complete the call.") from None

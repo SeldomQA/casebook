@@ -1,3 +1,6 @@
+// Workspace state, localized rendering, and user-edited test-plan results.
+// AI settings and batches reuse these globals after this script initializes.
+
 const SIDEBAR_STORAGE_KEY = "casebook.sidebarWidth";
 const CURRENT_RUN_STORAGE_PREFIX = "casebook.currentRun";
 const LANGUAGE_STORAGE_KEY = "casebook.language";
@@ -124,6 +127,7 @@ document.addEventListener("DOMContentLoaded", () => {
   boot();
 });
 
+/** Cache workspace controls after the document is ready. */
 function bindElements() {
   [
     "scanDirs",
@@ -202,6 +206,7 @@ function bindElements() {
   });
 }
 
+/** Connect user actions once; rerenders must not duplicate listeners. */
 function bindEvents() {
   els.languageToggle.addEventListener("change", () => {
     setLanguage(els.languageToggle.value);
@@ -340,16 +345,19 @@ function bindEvents() {
   });
 }
 
+/** Toggle sidebar visibility and synchronize the accessibility state. */
 function toggleSidebar() {
   const collapsed = document.body.classList.toggle("sidebar-collapsed");
   els.sidebarToggle.setAttribute("aria-expanded", String(!collapsed));
 }
 
+/** Restore the saved width within the current viewport limits. */
 function restoreSidebarWidth() {
   const stored = Number(window.localStorage.getItem(SIDEBAR_STORAGE_KEY));
   updateSidebarWidth(Number.isFinite(stored) ? stored : SIDEBAR_MIN_WIDTH + 60, false);
 }
 
+/** Track pointer resizing and release temporary drag listeners when finished. */
 function startSidebarResize(event) {
   if (window.matchMedia("(max-width: 720px)").matches) return;
   event.preventDefault();
@@ -373,6 +381,7 @@ function startSidebarResize(event) {
   window.addEventListener("pointercancel", handleUp);
 }
 
+/** Offer keyboard resizing with the same constraints as pointer dragging. */
 function handleSidebarResizeKeydown(event) {
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
@@ -385,15 +394,18 @@ function handleSidebarResizeKeydown(event) {
   updateSidebarWidth(nextWidth, true);
 }
 
+/** Clamp the sidebar again when the available viewport changes. */
 function syncSidebarWidthToViewport() {
   updateSidebarWidth(currentSidebarWidth(), true);
 }
 
+/** Read the rendered width used as the starting point for resizing. */
 function currentSidebarWidth() {
   const value = getComputedStyle(document.documentElement).getPropertyValue("--sidebar-width");
   return Number.parseInt(value, 10) || SIDEBAR_MIN_WIDTH + 60;
 }
 
+/** Apply the constrained width and persist it only when requested. */
 function updateSidebarWidth(width, persist) {
   const nextWidth = Math.round(clamp(width, SIDEBAR_MIN_WIDTH, sidebarMaxWidth()));
   document.documentElement.style.setProperty("--sidebar-width", `${nextWidth}px`);
@@ -405,15 +417,18 @@ function updateSidebarWidth(width, persist) {
   }
 }
 
+/** Reserve usable space for the main workspace on narrow viewports. */
 function sidebarMaxWidth() {
   const viewportBound = window.innerWidth - 420;
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, viewportBound));
 }
 
+/** Bound a numeric UI setting to its allowed interval. */
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
+/** Apply labels, load project state, and reconnect the selected file from its URL hash. */
 async function boot() {
   applyStaticTranslations();
   await refreshAll();
@@ -424,6 +439,7 @@ async function boot() {
   }
 }
 
+/** Recover the saved language without failing when browser storage is unavailable. */
 function readStoredLanguage() {
   try {
     return window.localStorage.getItem(LANGUAGE_STORAGE_KEY) === "zh-CN" ? "zh-CN" : "en";
@@ -432,6 +448,7 @@ function readStoredLanguage() {
   }
 }
 
+/** Translate application labels and interpolate values without translating user content. */
 function t(key, values = {}) {
   const template = state.language === "zh-CN" ? (ZH_TRANSLATIONS[key] || key) : key;
   return Object.entries(values).reduce(
@@ -440,6 +457,7 @@ function t(key, values = {}) {
   );
 }
 
+/** Update application labels while preserving unsaved user input during rerendering. */
 function setLanguage(language) {
   state.language = language === "zh-CN" ? "zh-CN" : "en";
   try {
@@ -471,21 +489,25 @@ function setLanguage(language) {
   }
 }
 
+/** Translate a known text control without introducing HTML from translated values. */
 function setText(selector, key) {
   const node = document.querySelector(selector);
   if (node) node.textContent = t(key);
 }
 
+/** Translate an accessibility or presentation attribute on an existing control. */
 function setAttribute(selector, attribute, key) {
   const node = document.querySelector(selector);
   if (node) node.setAttribute(attribute, t(key));
 }
 
+/** Update the label associated with a known editor control. */
 function setFormLabel(controlId, key) {
   const label = document.getElementById(controlId)?.closest("label")?.querySelector(":scope > span");
   if (label) label.textContent = t(key);
 }
 
+/** Translate static workspace controls after the selected language is restored. */
 function applyStaticTranslations() {
   document.documentElement.lang = state.language;
   els.languageToggle.value = state.language;
@@ -547,6 +569,7 @@ function applyStaticTranslations() {
   setAttribute("#reportNameInput", "placeholder", "Test report name");
 }
 
+/** Reload server state while retaining a valid current file and test plan. */
 async function refreshAll() {
   const [summary, tree, marks, runs] = await Promise.all([
     api("/api/summary"),
@@ -577,6 +600,7 @@ async function refreshAll() {
   if (state.currentData) renderFilters();
 }
 
+/** Decode API responses and surface server errors to the calling UI action. */
 async function api(path, options = {}) {
   const isFormData = options.body instanceof FormData;
   const headers = isFormData
@@ -593,6 +617,7 @@ async function api(path, options = {}) {
   return data;
 }
 
+/** Subscribe to workspace refresh events without overwriting active editor drafts. */
 function connectEvents() {
   if (!window.EventSource) return;
   const source = new EventSource("/api/events");
@@ -620,6 +645,7 @@ function connectEvents() {
   });
 }
 
+/** Defer external refreshes until the user can safely discard or save edits. */
 async function reloadAfterExternalChange(force) {
   if (state.dirty && !force) {
     state.pendingReload = true;
@@ -635,6 +661,7 @@ async function reloadAfterExternalChange(force) {
   }
 }
 
+/** Render project totals and the case-file navigation from the current cache. */
 function renderShell() {
   const summary = state.summary || {};
   const stats = summary.stats || {};
@@ -648,6 +675,7 @@ function renderShell() {
   markActiveTreeItem();
 }
 
+/** Build accessible nested file navigation with escaped project labels. */
 function renderTree(items, depth) {
   if (!items || !items.length) {
     return depth === 0 ? `<div class="empty-tree">${t("No YAML cases found.")}</div>` : "";
@@ -692,6 +720,7 @@ window.selectTreeFile = function selectTreeFile(button) {
   loadFile(path);
 };
 
+/** Load a selected case file and refresh dependent filters and rows. */
 async function loadFile(filePath, options = {}) {
   const data = await api(`/api/files/${encodePath(filePath)}`);
   state.currentFile = filePath;
@@ -717,6 +746,7 @@ async function loadFile(filePath, options = {}) {
   }
 }
 
+/** Render file metadata separately from editable case definitions. */
 function renderFileMeta() {
   if (!state.currentData) return;
   const data = state.currentData;
@@ -735,6 +765,7 @@ function renderFileMeta() {
     </div>`;
 }
 
+/** Escape a metadata value before inserting it into the workspace markup. */
 function renderMetaItem(label, value, wide = false) {
   return `
     <div class="file-meta-item${wide ? " wide" : ""}">
@@ -743,6 +774,7 @@ function renderMetaItem(label, value, wide = false) {
     </div>`;
 }
 
+/** Keep plan controls and execution totals synchronized with the selected plan. */
 function renderExecutionPanel() {
   if (!els.executionPanel) return;
   const runs = state.runs || [];
@@ -849,6 +881,7 @@ function renderExecutionPanel() {
   els.executionStats.innerHTML = executionStatsMarkup(stats);
 }
 
+/** Render counts and two-decimal shares against the total plan case count. */
 function executionStatsMarkup(stats) {
   return [
     ["total", t("Cases"), stats.total],
@@ -860,7 +893,7 @@ function executionStatsMarkup(stats) {
     ["ai-share", t("AI execution rate"), stats.aiPassed],
   ].map(([status, label, value]) => `
     <div class="execution-stat status-${status}"${status === "ai-share"
-        ? ` title="${escapeAttr(t("{ai} of {total} cases passed with AI", { ai: value, total: stats.total }))}"` : ""}>
+      ? ` title="${escapeAttr(t("{ai} of {total} cases passed with AI", { ai: value, total: stats.total }))}"` : ""}>
       <strong>${value}</strong>
       <span>${label}</span>
       <small>${t("Share: {percent}", { percent: executionShare(value, stats.total) })}</small>
@@ -868,6 +901,7 @@ function executionStatsMarkup(stats) {
   `).join("");
 }
 
+/** Enable renumbering only when the selected file can be safely updated. */
 function syncRenumberButton() {
   if (!els.renumberIdsButton) return;
   const completedPlan = Boolean(state.currentRunId && state.currentRun?.run?.status === "completed");
@@ -880,6 +914,7 @@ function syncRenumberButton() {
       : t("Update case IDs using the current YAML order");
 }
 
+/** Describe a selectable plan using its mode, name, and current state. */
 function runOptionLabel(run) {
   const name = run.name || run.id;
   const hasCaseTotal = run.case_total !== null && run.case_total !== undefined && run.case_total !== "";
@@ -889,24 +924,29 @@ function runOptionLabel(run) {
   return `${name} - ${runModeLabel(run.mode)}${count}`;
 }
 
+/** Localize the fixed full/retest mode label. */
 function runModeLabel(mode) {
   return mode === "retest_unresolved" ? t("Retest") : t("Full");
 }
 
+/** Honor explicit result attribution with a fallback for legacy AI review markers. */
 function executionSource(result) {
   if (["ai", "manual"].includes(result?.execution_source)) return result.execution_source;
   if (String(result?.actual_result || "").split(/\r?\n/).includes("Codex candidate accepted by QA")) return "ai";
   return result?.status && result.status !== "untested" ? "manual" : null;
 }
 
+/** Count AI coverage only for AI-attributed cases that actually passed. */
 function isAiPassed(result) {
   return String(result?.status || "").toLowerCase() === "passed" && executionSource(result) === "ai";
 }
 
+/** Use the complete case count as the denominator and handle an empty plan. */
 function executionShare(count, total) {
   return `${(total ? count / total * 100 : 0).toFixed(2)}%`;
 }
 
+/** Aggregate only cases belonging to the current plan and scan scope. */
 function testPlanStats() {
   const scopedKeys = currentRunCaseKeys();
   const scopeSet = scopedKeys ? new Set(scopedKeys) : null;
@@ -938,12 +978,14 @@ function testPlanStats() {
   return stats;
 }
 
+/** Return the selected plan scope when it explicitly limits case membership. */
 function currentRunCaseKeys() {
   const values = state.currentRun?.run?.case_scope;
   if (!Array.isArray(values)) return null;
   return values.map((value) => String(value || "").trim()).filter(Boolean);
 }
 
+/** Exclude cases outside the selected plan from execution views. */
 function matchesRunCaseScope(caseItem) {
   if (!state.currentRun || !state.currentData) return true;
   const keys = currentRunCaseKeys();
@@ -951,12 +993,14 @@ function matchesRunCaseScope(caseItem) {
   return new Set(keys).has(markKey(state.currentData.path, caseItem.id));
 }
 
+/** Select cases from the current file that belong to the active plan scope. */
 function currentCasePool() {
   const cases = state.currentData?.cases || [];
   if (!state.currentRun) return cases;
   return cases.filter(matchesRunCaseScope);
 }
 
+/** Look up execution metadata using the file-qualified case key. */
 function executionResult(caseId) {
   if (!state.currentData || !state.currentRun) return null;
   const key = markKey(state.currentData.path, caseId);
@@ -964,11 +1008,13 @@ function executionResult(caseId) {
   return result && typeof result === "object" ? result : null;
 }
 
+/** Treat a case without a saved result as untested. */
 function executionStatus(caseId) {
   const status = executionResult(caseId)?.status || "untested";
   return ["passed", "failed", "blocked", "deferred"].includes(status) ? status : "untested";
 }
 
+/** Refresh priority and review-mark filters using current case counts. */
 function renderFilters() {
   const counts = filterCounts();
   normalizeCurrentFilter();
@@ -987,6 +1033,7 @@ function renderFilters() {
   renderExecutionFilter();
 }
 
+/** Refresh result-status filters without changing saved execution data. */
 function renderExecutionFilter() {
   if (!els.executionFilter) return;
   normalizeCurrentFilter();
@@ -1003,6 +1050,7 @@ function renderExecutionFilter() {
   els.executionFilter.className = `execution-filter status-${state.executionFilter}`;
 }
 
+/** Count priority and review categories within the active case pool. */
 function filterCounts() {
   const cases = currentCasePool();
   const counts = {
@@ -1021,6 +1069,7 @@ function filterCounts() {
   return counts;
 }
 
+/** Count saved execution outcomes within the active case pool. */
 function executionFilterCounts() {
   const cases = currentCasePool().filter(matchesPrimaryFilter);
   const counts = {
@@ -1037,6 +1086,7 @@ function executionFilterCounts() {
   return counts;
 }
 
+/** Rebuild visible rows while optionally retaining the actual draft input nodes. */
 function renderCaseRows({ preserveInputs = false } = {}) {
   if (!state.currentData) return;
   const previousRows = preserveInputs
@@ -1103,6 +1153,7 @@ function renderCaseRows({ preserveInputs = false } = {}) {
   els.noResults.hidden = rows.length > 0;
 }
 
+/** Find plans containing the file-qualified case ID. */
 function plansForCase(caseItem) {
   if (!state.currentData || !caseItem) return [];
   const key = markKey(state.currentData.path, caseItem.id);
@@ -1111,6 +1162,7 @@ function plansForCase(caseItem) {
   );
 }
 
+/** Render compact plan membership badges for a case. */
 function renderCasePlans(caseItem) {
   const plans = plansForCase(caseItem);
   if (!plans.length) return `<span class="case-plan-empty">—</span>`;
@@ -1120,6 +1172,7 @@ function renderCasePlans(caseItem) {
     </span>`).join("")}</div>`;
 }
 
+/** Compose expanded case requirements, tags, review notes, and execution details. */
 function renderCaseDetails(caseItem) {
   const tags = [
     ...(caseItem.tags || []).map(tag => `<span class="tag">${escapeHtml(tag)}</span>`),
@@ -1143,6 +1196,7 @@ function renderCaseDetails(caseItem) {
     </div>`;
 }
 
+/** Render a compact result selector with its saved execution source badge. */
 function renderExecutionActions(caseId, currentStatus) {
   const statuses = [
     ["passed", t("Pass")],
@@ -1167,6 +1221,7 @@ function renderExecutionActions(caseId, currentStatus) {
     </div>`;
 }
 
+/** Populate review fields from persisted marks without mutating source YAML. */
 function renderReviewDetails(caseItem) {
   const mark = reviewMark(caseItem.id);
   const marked = Boolean(mark.needs_update);
@@ -1181,6 +1236,7 @@ function renderReviewDetails(caseItem) {
     </aside>`;
 }
 
+/** Render editable result fields only for an active test plan. */
 function renderExecutionDetails(caseItem) {
   const result = executionResult(caseItem.id) || {};
   const defects = Array.isArray(result.defects) ? result.defects.join("\n") : (result.defects || "");
@@ -1214,6 +1270,7 @@ function renderExecutionDetails(caseItem) {
     </section>`;
 }
 
+/** Render saved attachments using server-owned screenshot identifiers. */
 function renderScreenshotList(screenshots) {
   if (!screenshots.length) {
     return `<div class="screenshot-list empty">${t("No screenshots")}</div>`;
@@ -1236,6 +1293,7 @@ function renderScreenshotList(screenshots) {
     </div>`;
 }
 
+/** Escape user-authored list entries before constructing case-detail markup. */
 function renderDetailList(title, items, ordered) {
   const values = items || [];
   const content = values.length
@@ -1249,6 +1307,7 @@ function renderDetailList(title, items, ordered) {
     </section>`;
 }
 
+/** Track expanded rows by case ID across workspace rerenders. */
 function toggleCaseDetails(caseId) {
   if (!caseId) return;
   if (state.expandedCaseIds.has(caseId)) {
@@ -1259,6 +1318,7 @@ function toggleCaseDetails(caseId) {
   renderCaseRows();
 }
 
+/** Reflect whether all currently visible case rows are expanded. */
 function renderCaseExpansionButton(visibleCases) {
   const allExpanded = visibleCases.length > 0
     && visibleCases.every((caseItem) => state.expandedCaseIds.has(caseItem.id));
@@ -1270,6 +1330,7 @@ function renderCaseExpansionButton(visibleCases) {
   els.toggleAllCasesButton.classList.toggle("all-expanded", allExpanded);
 }
 
+/** Change expansion only for cases in the current filtered view. */
 function toggleAllCaseDetails() {
   const visibleCases = currentCasePool().filter(matchesCurrentFilter);
   const allExpanded = visibleCases.length > 0
@@ -1284,6 +1345,7 @@ function toggleAllCaseDetails() {
   renderCaseRows();
 }
 
+/** Combine text, priority, review, and execution filters for a case. */
 function matchesCurrentFilter(caseItem) {
   if (!matchesRunCaseScope(caseItem)) return false;
   if (!matchesPrimaryFilter(caseItem)) return false;
@@ -1302,17 +1364,20 @@ function matchesCurrentFilter(caseItem) {
   return haystack.includes(state.query);
 }
 
+/** Apply the selected priority or review-mark category. */
 function matchesPrimaryFilter(caseItem) {
   if (state.filter === "needs" && !isMarked(caseItem.id)) return false;
   if (["P0", "P1", "P2"].includes(state.filter) && caseItem.priority !== state.filter) return false;
   return true;
 }
 
+/** Apply the selected saved execution status. */
 function matchesExecutionFilter(caseItem) {
   if (!state.currentRun || state.executionFilter === "all") return true;
   return executionStatus(caseItem.id) === state.executionFilter;
 }
 
+/** Reset a filter whose option is no longer available. */
 function normalizeCurrentFilter() {
   if (!state.currentRun) {
     state.executionFilter = "all";
@@ -1323,6 +1388,7 @@ function normalizeCurrentFilter() {
   }
 }
 
+/** Load the chosen case into the YAML editor drawer. */
 function openDrawer(caseId) {
   const caseItem = findCase(caseId);
   if (!caseItem) return;
@@ -1335,6 +1401,7 @@ function openDrawer(caseId) {
   renderCaseRows();
 }
 
+/** Close the editor and release its unsaved-edit UI state. */
 function closeDrawer() {
   els.editorDrawer.classList.remove("open");
   els.editorDrawer.setAttribute("aria-hidden", "true");
@@ -1344,6 +1411,7 @@ function closeDrawer() {
   renderCaseRows();
 }
 
+/** Map a case definition into editor fields without changing persisted data. */
 function fillDrawer(caseItem) {
   if (!caseItem) return;
   els.drawerTitle.textContent = caseItem.title || caseItem.id;
@@ -1361,6 +1429,7 @@ function fillDrawer(caseItem) {
   state.dirty = false;
 }
 
+/** Show available editable plans for the current case. */
 function renderCasePlanAssignment(caseItem) {
   if (!els.casePlanSelect || !els.addCaseToPlanButton || !els.casePlanMembership) return;
   const memberships = plansForCase(caseItem);
@@ -1379,6 +1448,7 @@ function renderCasePlanAssignment(caseItem) {
     : t("Not included in a test plan.");
 }
 
+/** Save plan membership before refreshing the workspace state. */
 async function addCurrentCaseToPlan() {
   if (!state.currentData || !state.selectedCaseId || !els.casePlanSelect) return;
   const runId = els.casePlanSelect.value;
@@ -1404,6 +1474,7 @@ async function addCurrentCaseToPlan() {
   }
 }
 
+/** Send the editor baseline with the YAML patch to detect concurrent changes. */
 async function saveCase() {
   if (!state.currentData || !state.selectedCaseId) return;
   const payload = {
@@ -1440,6 +1511,7 @@ async function saveCase() {
   }
 }
 
+/** Renumber IDs and reload dependent marks and plan references. */
 async function renumberCurrentFile() {
   if (!state.currentData) return;
   if (state.currentRunId && state.currentRun?.run?.status === "completed") {
@@ -1479,6 +1551,7 @@ async function renumberCurrentFile() {
   }
 }
 
+/** Persist a review flag for the file-qualified case. */
 async function updateReviewMark(caseId, needsUpdate) {
   if (!state.currentData || !caseId) return;
   const notes = document.querySelector(`[data-review-notes="${cssEscape(caseId)}"]`)?.value || "";
@@ -1496,6 +1569,7 @@ async function updateReviewMark(caseId, needsUpdate) {
   renderCaseRows();
 }
 
+/** Save review notes separately from case definitions and execution results. */
 async function saveReviewDetails(caseId) {
   if (!state.currentData || !caseId) return;
   const marked = document.querySelector(`[data-review-mark][data-case-id="${cssEscape(caseId)}"]`)?.checked || false;
@@ -1515,6 +1589,7 @@ async function saveReviewDetails(caseId) {
   showToast("Review details saved");
 }
 
+/** Persist the selected plan before updating execution controls. */
 async function selectRun(runId) {
   state.generatedReport = null;
   els.reportNameInput.value = "";
@@ -1530,6 +1605,7 @@ async function selectRun(runId) {
   renderCaseRows();
 }
 
+/** Create a full or retest plan using the current project scope. */
 async function createRun() {
   const mode = els.runModeSelect.value || "full";
   const sourceRunId = mode === "retest_unresolved" ? els.sourceRunSelect.value : "";
@@ -1570,6 +1646,7 @@ async function createRun() {
   }
 }
 
+/** Complete the selected plan and expose its generated report. */
 async function completeRun() {
   if (!state.currentRunId) {
     showToast("Select or create a test plan first");
@@ -1608,6 +1685,7 @@ async function completeRun() {
   }
 }
 
+/** Save a user-selected result as a manually executed outcome. */
 async function updateExecutionStatus(caseId, status) {
   if (!state.currentData || !caseId) return;
   if (status === "untested") return;
@@ -1631,6 +1709,7 @@ async function updateExecutionStatus(caseId, status) {
   renderCaseRows();
 }
 
+/** Save user-edited execution details with manual source attribution. */
 async function saveExecutionDetails(caseId) {
   if (!state.currentData || !caseId) return;
   if (!state.currentRunId) {
@@ -1657,6 +1736,7 @@ async function saveExecutionDetails(caseId) {
   showToast("Execution details saved");
 }
 
+/** Upload one chosen attachment and refresh the current result. */
 async function uploadExecutionScreenshot(caseId) {
   if (!state.currentData || !caseId) return;
   if (!state.currentRunId) {
@@ -1690,6 +1770,7 @@ async function uploadExecutionScreenshot(caseId) {
   }
 }
 
+/** Remove an attachment by server ID and refresh its plan metadata. */
 async function deleteExecutionScreenshot(screenshotId) {
   if (!screenshotId || !state.currentRunId) return;
   const confirmed = window.confirm(t("Delete this screenshot?"));
@@ -1709,6 +1790,7 @@ async function deleteExecutionScreenshot(screenshotId) {
   }
 }
 
+/** Require the mode-specific fields before enabling plan creation. */
 function syncCreateRunButtonState() {
   const mode = els.runModeSelect.value || "full";
   const hasName = Boolean(els.runNameInput.value.trim());
@@ -1725,6 +1807,7 @@ function syncCreateRunButtonState() {
   }
 }
 
+/** Namespace the selected-plan preference by project scan scope. */
 function currentRunStorageKey() {
   const scope = (state.summary?.scan_dirs || [])
     .map((item) => String(item || "").trim().replace(/[\\/]+$/, ""))
@@ -1733,6 +1816,7 @@ function currentRunStorageKey() {
   return `${CURRENT_RUN_STORAGE_PREFIX}:${scope}`;
 }
 
+/** Read the last selected plan while tolerating unavailable browser storage. */
 function storedCurrentRunId() {
   try {
     return window.localStorage.getItem(currentRunStorageKey()) || null;
@@ -1741,6 +1825,7 @@ function storedCurrentRunId() {
   }
 }
 
+/** Persist or clear the selected-plan preference without breaking UI actions. */
 function persistCurrentRunId(runId) {
   try {
     const key = currentRunStorageKey();
@@ -1754,6 +1839,7 @@ function persistCurrentRunId(runId) {
   }
 }
 
+/** Toggle the plan drawer through the shared drawer lifecycle. */
 function toggleTestPlanPanel() {
   if (state.testPlanExpanded) {
     closeTestPlanDrawer();
@@ -1762,6 +1848,7 @@ function toggleTestPlanPanel() {
   openTestPlanDrawer();
 }
 
+/** Open plan controls and synchronize the workspace scrim. */
 function openTestPlanDrawer() {
   if (els.editorDrawer.classList.contains("open")) closeDrawer();
   state.testPlanExpanded = true;
@@ -1769,6 +1856,7 @@ function openTestPlanDrawer() {
   syncDrawerScrim();
 }
 
+/** Close plan controls and synchronize the workspace scrim. */
 function closeTestPlanDrawer() {
   state.testPlanExpanded = false;
   els.testPlanDrawer.classList.remove("open");
@@ -1777,6 +1865,7 @@ function closeTestPlanDrawer() {
   syncDrawerScrim();
 }
 
+/** Close the active workspace drawer using its normal cleanup path. */
 function closeActiveDrawer() {
   if (state.testPlanExpanded) {
     closeTestPlanDrawer();
@@ -1785,15 +1874,18 @@ function closeActiveDrawer() {
   if (els.editorDrawer.classList.contains("open")) closeDrawer();
 }
 
+/** Show the overlay only while a workspace drawer is open. */
 function syncDrawerScrim() {
   const anyDrawerOpen = state.testPlanExpanded || els.editorDrawer.classList.contains("open");
   els.drawerScrim.hidden = !anyDrawerOpen;
 }
 
+/** Format the active scan directories for plan and report descriptions. */
 function scopeLabel() {
   return (state.summary?.scan_dirs || []).join(", ") || t("No scope");
 }
 
+/** Reuse the selected plan environment and tester as creation defaults. */
 function testPlanDefaults() {
   return {
     environment: "Test environment",
@@ -1801,10 +1893,12 @@ function testPlanDefaults() {
   };
 }
 
+/** Resolve an editor selection against the currently loaded case file. */
 function findCase(caseId) {
   return state.currentData?.cases.find((caseItem) => caseItem.id === caseId);
 }
 
+/** Copy a case identifier with a fallback for browsers lacking clipboard access. */
 async function copyCaseId(caseId) {
   if (!caseId) return;
   try {
@@ -1824,6 +1918,7 @@ async function copyCaseId(caseId) {
   }
 }
 
+/** Use a temporary text control for legacy clipboard support. */
 function fallbackCopyText(text) {
   const textarea = document.createElement("textarea");
   textarea.value = text;
@@ -1836,24 +1931,29 @@ function fallbackCopyText(text) {
   if (!copied) throw new Error("Copy command was rejected");
 }
 
+/** Check the persisted review flag for the current file and case. */
 function isMarked(caseId) {
   return Boolean(reviewMark(caseId).needs_update);
 }
 
+/** Count review-marked cases in the current file. */
 function countNeedsUpdate() {
   if (!state.currentData) return 0;
   return state.currentData.cases.filter((caseItem) => isMarked(caseItem.id)).length;
 }
 
+/** Qualify case IDs by file path to avoid cross-file collisions. */
 function markKey(filePath, caseId) {
   return `${filePath}#${caseId}`;
 }
 
+/** Construct an attachment endpoint from the current plan and screenshot ID. */
 function screenshotUrl(screenshot) {
   if (!state.currentRunId || !screenshot?.id) return "";
   return `/api/test-runs/${encodeURIComponent(state.currentRunId)}/screenshots/${encodeURIComponent(screenshot.id)}`;
 }
 
+/** Show an execution attachment in the shared image viewer. */
 function openScreenshotViewer(src, title) {
   if (!src) return;
   els.screenshotViewerImage.src = src;
@@ -1861,39 +1961,47 @@ function openScreenshotViewer(src, title) {
   els.screenshotViewer.hidden = false;
 }
 
+/** Close the image viewer and clear its active image. */
 function closeScreenshotViewer() {
   els.screenshotViewer.hidden = true;
   els.screenshotViewerImage.removeAttribute("src");
 }
 
+/** Read persisted review metadata using the file-qualified case key. */
 function reviewMark(caseId) {
   if (!state.currentData || !caseId) return {};
   const mark = state.marks[markKey(state.currentData.path, caseId)];
   return mark && typeof mark === "object" ? mark : {};
 }
 
+/** Synchronize navigation highlighting with the current file. */
 function markActiveTreeItem() {
   document.querySelectorAll("[data-file-path]").forEach((button) => {
     button.classList.toggle("active", button.dataset.filePath === state.currentFile);
   });
 }
 
+/** Encode each path segment while preserving URL path separators. */
 function encodePath(path) {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 
+/** Convert multiline editor text to trimmed nonempty YAML list entries. */
 function arrayFromText(text) {
   return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 }
 
+/** Return the static navigation folder icon. */
 function folderIcon() {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
 }
 
+/** Return the static navigation file icon. */
 function fileIcon() {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
 }
 
+/** Choose a consistent icon for each case-detail section. */
 function detailIcon(title) {
   if (title === "Tags" || title === t("Tags")) {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 13l-7 7a2 2 0 0 1-3 0L2 12V2h10l8 8a2 2 0 0 1 0 3Z"/><circle cx="7" cy="7" r="1"/></svg>`;
@@ -1904,6 +2012,7 @@ function detailIcon(title) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`;
 }
 
+/** Escape user content before inserting it into HTML templates. */
 function escapeHtml(value) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -1913,10 +2022,12 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
+/** Escape content used inside quoted HTML attributes. */
 function escapeAttr(value) {
   return escapeHtml(value);
 }
 
+/** Escape dynamic selector values with a compatibility fallback. */
 function cssEscape(value) {
   if (window.CSS && typeof window.CSS.escape === "function") {
     return window.CSS.escape(String(value));
@@ -1924,6 +2035,7 @@ function cssEscape(value) {
   return String(value).replace(/["\\]/g, "\\$&");
 }
 
+/** Replace the current transient message and restart its dismissal timer. */
 function showToast(message) {
   els.toast.textContent = localizeRuntimeMessage(message);
   els.toast.hidden = false;
@@ -1933,6 +2045,7 @@ function showToast(message) {
   }, 2600);
 }
 
+/** Translate known server messages while preserving unknown diagnostic details. */
 function localizeRuntimeMessage(message) {
   const source = String(message || "");
   const translated = t(source);

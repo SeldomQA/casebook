@@ -1,3 +1,4 @@
+/* Shared semantic colors and sizing tokens; component and responsive overrides follow the base rules. */
 :root {
   color-scheme: light;
   --app-bar: #212832;
@@ -3558,7 +3559,7 @@ body.sidebar-collapsed .sidebar-tools {
   visibility: hidden;
 }
 
-/* Agent settings follow the project drawer shown in the prototype. */
+/* AI configuration uses a drawer for overview and a separate modal for individual edits. */
 .ai-settings-drawer {
   inset: 0 0 0 auto;
   margin: 0;

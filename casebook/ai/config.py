@@ -20,19 +20,25 @@ except ImportError:
 
 
 class SettingsStore:
-    editable = ("default_agent", "agents", "tools", "environments", "requirements_dir", "browser")
+    """Separate shareable project configuration from machine-local overrides."""
+
+    editable = ("default_agent", "agents", "tools",
+                "environments", "requirements_dir", "browser")
 
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.directory = self.root / ".casebook"
 
     def path(self, name):
+        """Resolve a settings entry while rejecting symlinked settings directories or files."""
         path = self.directory / name
         if self.directory.is_symlink() or path.is_symlink():
-            raise AIError("unsafe_path", "AI settings cannot use symbolic links.")
+            raise AIError(
+                "unsafe_path", "AI settings cannot use symbolic links.")
         return path
 
     def _read(self, name):
+        """Read bounded YAML and retain original bytes for optimistic revision checks."""
         path = self.path(name)
         try:
             with path.open("rb") as file:
@@ -44,45 +50,58 @@ class SettingsStore:
         try:
             data = YAML(typ="rt").load(raw) if raw else {}
         except (YAMLError, UnicodeError, ValueError):
-            raise AIError("invalid_config", f"{name} contains invalid YAML.") from None
+            raise AIError("invalid_config",
+                          f"{name} contains invalid YAML.") from None
         return raw, mapping(data, name)
 
     def read(self):
+        """Validate both configuration files and hash their exact bytes into one revision."""
         raw, shared = self._read("ai.yaml")
         local_raw, local = self._read("ai-local.yaml")
         validate_shared(shared)
-        mapping(local, "Local configuration", ("agents", "entrypoints", "credentials", "browser"))
-        browser = mapping(local.get("browser", {}), "Local browser", ("executable",))
+        mapping(local, "Local configuration", ("agents",
+                "entrypoints", "credentials", "browser"))
+        browser = mapping(local.get("browser", {}),
+                          "Local browser", ("executable",))
         if browser.get("executable") is not None:
             if not Path(string(browser["executable"], "Browser executable")).is_absolute():
-                raise AIError("invalid_config", "Browser executable must be an absolute path.")
+                raise AIError("invalid_config",
+                              "Browser executable must be an absolute path.")
         for key, item in mapping(local.get("agents", {}), "Local agents").items():
             identifier(key, "Agent ID")
             mapping(item, "Local Agent", ("executable",))
             executable = string(item.get("executable"), "Executable")
             if not Path(executable).is_absolute():
-                raise AIError("invalid_config", "Local executable must be an absolute path.")
+                raise AIError("invalid_config",
+                              "Local executable must be an absolute path.")
         for key, item in mapping(local.get("entrypoints", {}), "Local entrypoints").items():
             identifier(key, "Entrypoint ID")
-            mapping(item, "Local entrypoint", ("python", "target", "expected_tests"))
+            mapping(item, "Local entrypoint",
+                    ("python", "target", "expected_tests"))
             if not Path(string(item.get("python"), "Python executable")).is_absolute():
-                raise AIError("invalid_config", "Python executable must be an absolute path.")
+                raise AIError("invalid_config",
+                              "Python executable must be an absolute path.")
             string(item.get("target"), "Test target")
             targets = item.get("expected_tests", [])
             if not isinstance(targets, list) or len(targets) > 200:
-                raise AIError("invalid_config", "Expected tests must be a list of test names.")
+                raise AIError("invalid_config",
+                              "Expected tests must be a list of test names.")
             for target in targets:
                 string(target, "Expected test name")
             if len(set(targets)) != len(targets):
-                raise AIError("invalid_config", "Expected test names must be distinct.")
+                raise AIError("invalid_config",
+                              "Expected test names must be distinct.")
         for key, reference in mapping(local.get("credentials", {}), "Local credentials").items():
             identifier(key, "Credential ID")
             if not isinstance(reference, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", reference):
-                raise AIError("invalid_config", "A credential must reference an environment variable.")
-        revision = hashlib.sha256(hashlib.sha256(raw).digest() + hashlib.sha256(local_raw).digest()).hexdigest()
+                raise AIError(
+                    "invalid_config", "A credential must reference an environment variable.")
+        revision = hashlib.sha256(hashlib.sha256(raw).digest(
+        ) + hashlib.sha256(local_raw).digest()).hexdigest()
         return shared, local, revision, bool(raw)
 
     def public(self):
+        """Expose editable settings and local reference names without returning credential mappings."""
         shared, local, revision, configured = self.read()
         environments = {}
         for key, entry in shared.get("environments", {}).items():
@@ -102,31 +121,38 @@ class SettingsStore:
                 "local_entrypoints": list(local.get("entrypoints", {}))}
 
     def requirements_directory(self, value):
+        """Require a real project directory outside Git and Casebook internal storage."""
         relative = project_relative(value, "Requirements directory")
         directory = self.root / relative
         if directory.resolve() != directory or not directory.is_dir() or relative.parts[0] in (".git", ".casebook"):
-            raise AIError("invalid_context", "Choose an existing requirements directory inside the project.")
+            raise AIError(
+                "invalid_context", "Choose an existing requirements directory inside the project.")
         return relative
 
     @contextmanager
     def lock(self):
+        """Hold a nonblocking process lock for the complete settings read-modify-write cycle."""
         if fcntl is None:
-            raise AIError("unsupported_platform", "Local AI settings writes require a POSIX host.", 501)
+            raise AIError("unsupported_platform",
+                          "Local AI settings writes require a POSIX host.", 501)
         path = self.path("ai-settings.lock")
         self.directory.mkdir(exist_ok=True)
         with path.open("a") as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise AIError("config_conflict", "Another settings change is in progress.", 409) from None
+                raise AIError(
+                    "config_conflict", "Another settings change is in progress.", 409) from None
             yield
 
     def update(self, revision, changes):
+        """Apply a validated patch only when its revision matches the current configuration."""
         mapping(changes, "Settings update", self.editable)
         with self.lock():
             shared, local, current, _ = self.read()
             if revision != current:
-                raise AIError("config_conflict", "Settings changed. Reload before saving.", 409)
+                raise AIError("config_conflict",
+                              "Settings changed. Reload before saving.", 409)
             for field, value in changes.items():
                 if field in ("agents", "tools", "environments"):
                     entries = shared.setdefault(field, {})
@@ -135,9 +161,11 @@ class SettingsStore:
                         if entry is None:
                             entries.pop(entry_id, None)
                         elif field == "environments":
-                            update = mapping(entry, "Environment update", ("base_url",))
+                            update = mapping(
+                                entry, "Environment update", ("base_url",))
                             endpoint(update, None)
-                            original = mapping(entries.get(entry_id, {}), "Environment")
+                            original = mapping(entries.get(
+                                entry_id, {}), "Environment")
                             if entry_id not in entries:
                                 entries[entry_id] = original
                             original.update(update)
@@ -145,14 +173,16 @@ class SettingsStore:
                             if field == "tools" and isinstance(entry, dict) and entry.get("kind") == "http":
                                 previous = entries.get(entry_id, {})
                                 if "operations" not in entry and "operations" in previous:
-                                    entry = {**entry, "operations": previous["operations"]}
+                                    entry = {
+                                        **entry, "operations": previous["operations"]}
                             entries[entry_id] = entry
                 elif field == "browser":
                     browser = mapping(value, "Browser update", ("executable",))
                     executable = browser.get("executable")
                     if executable:
                         if not Path(string(executable, "Browser executable")).is_absolute():
-                            raise AIError("invalid_config", "Browser executable must be an absolute path.")
+                            raise AIError(
+                                "invalid_config", "Browser executable must be an absolute path.")
                         local["browser"] = {"executable": executable}
                     else:
                         local.pop("browser", None)
@@ -160,7 +190,8 @@ class SettingsStore:
                     if value is None:
                         shared.pop(field, None)
                     else:
-                        shared[field] = self.requirements_directory(value).as_posix()
+                        shared[field] = self.requirements_directory(
+                            value).as_posix()
                 else:
                     shared[field] = value
             shared.setdefault("version", 1)
@@ -176,6 +207,7 @@ class SettingsStore:
             return self.public()
 
     def _write(self, content, name="ai.yaml"):
+        """Flush a sibling temporary file before atomically replacing a settings file."""
         if len(content.encode("utf-8")) > 256 * 1024:
             raise AIError("invalid_config", "Settings exceed the size limit.")
         path = self.path(name)

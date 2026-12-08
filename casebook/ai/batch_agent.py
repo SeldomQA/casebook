@@ -19,6 +19,8 @@ FINAL_SCHEMA = {"type": "object", "properties": {"submitted": {
 
 
 class AgentBatch:
+    """Share one Agent context across cases while checkpointing each result independently."""
+
     def __init__(self, batches, batch_id, directory):
         self.batches = batches
         self.execution = batches.execution
@@ -32,6 +34,7 @@ class AgentBatch:
         self.closed = Event()
 
     def checkpoint(self, key, **fields):
+        """Update one selected case under the batch metadata lock."""
         with self.batches.guard:
             batch = self.batches.read(self.batch_id)
             item = batch["items"][self.tasks[key]["index"]]
@@ -39,6 +42,7 @@ class AgentBatch:
             self.batches.save(batch)
 
     def prepare(self):
+        """Deduplicate documents and bind each case to its approved target or executor."""
         documents, cases, executables = {}, [], set()
         batch = self.batches.read(self.batch_id)
         for index, item in enumerate(batch["items"]):
@@ -87,6 +91,7 @@ class AgentBatch:
         return next(iter(executables)), manifest
 
     def receipt(self, key, evidence, screenshot=None):
+        """Persist real execution evidence and copy screenshots before returning an evidence ID."""
         entry = self.tasks[key]
         receipt_id = uuid.uuid4().hex
         evidence = {**evidence, "evidence_id": receipt_id, "recorded_at": time.time()}
@@ -103,6 +108,7 @@ class AgentBatch:
         return receipt_id
 
     def browser(self, key, args):
+        """Reuse a page for compatible targets and associate observations with their evidence scope."""
         entry = self.tasks[key]
         task = entry["task"]
         target = task["browser_url"]
@@ -131,6 +137,7 @@ class AgentBatch:
         return result
 
     def tool(self, key):
+        """Cache an executor result per scope and never replay a call with an unknown side effect."""
         entry = self.tasks[key]
         operation = self.execution.operation(entry["task"], entry["tool"], entry["shared"], entry["local"], self.stop)
         if operation is None:
@@ -148,6 +155,7 @@ class AgentBatch:
         return result
 
     def submit(self, key, args):
+        """Validate per-assertion results and compatible evidence before durably saving a candidate."""
         entry = self.tasks[key]
         batch = self.batches.read(self.batch_id)
         current = batch["items"][entry["index"]]
@@ -185,6 +193,7 @@ class AgentBatch:
         return {"case_key": key, "saved": True}
 
     def action(self, args):
+        """Dispatch an approved batch action or record a bounded progress note."""
         mapping(args, "Batch action", ("action", "case_key", "browser_action", "selector", "value",
                                         "candidate", "evidence_ids", "note"))
         if self.stop.is_set():
@@ -214,6 +223,7 @@ class AgentBatch:
         raise AIError("invalid_request", "Unsupported batch action.")
 
     def serve(self):
+        """Process correlated file requests and atomically publish one reply per action."""
         path = self.directory / "batch-request.json"
         count = 0
         while not self.closed.wait(.05):
@@ -240,6 +250,7 @@ class AgentBatch:
                 return
 
     def run(self, lease):
+        """Run one Agent session, verify all case checkpoints, and close owned browser tasks."""
         executable, manifest = self.prepare()
         if not manifest["cases"]:
             return
@@ -270,6 +281,7 @@ class AgentBatch:
         worker.start()
         try:
             def cancelled():
+                """Propagate persisted stop requests to the Agent and its registered tools."""
                 if self.batches.read(self.batch_id)["stop_requested"]:
                     self.stop.set()
                 return self.stop.is_set()

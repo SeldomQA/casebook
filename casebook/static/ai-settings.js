@@ -1,3 +1,6 @@
+// Project AI settings UI: revision-checked edits and asynchronous connection probes.
+// Unsaved form state stays local until an explicit save succeeds.
+
 (() => {
   const byId = id => document.getElementById(id);
   const open = byId("aiSettingsOpen");
@@ -67,6 +70,7 @@
 
   const selectedAgent = () => defaultDraft ? defaultDraft.value : config?.default_agent;
 
+  /** Poll the selected Agent only while the current settings view still owns the response. */
   async function updateConnection() {
     const id = selectedAgent();
     connection = id ? { id, state: "checking" } : undefined;
@@ -92,6 +96,7 @@
     }
   }
 
+  /** Refresh browser connectivity without applying an obsolete executable result. */
   async function updateBrowserConnection() {
     const pending = { state: "checking" };
     browserConnection = pending;
@@ -115,6 +120,7 @@
     }
   }
 
+  /** Create a localized settings action without adding duplicate event listeners. */
   function button(key, action) {
     const control = document.createElement("button");
     control.type = "button";
@@ -124,6 +130,7 @@
     return control;
   }
 
+  /** Decode API responses and surface server errors to the calling UI action. */
   async function api(path, method = "GET", body, headers = {}) {
     const options = { method };
     if (method !== "GET") {
@@ -136,6 +143,7 @@
     return data;
   }
 
+  /** Fetch current revisions before allowing settings mutations. */
   async function load() {
     config = await api("/api/ai/settings");
     const [agents, tools] = await Promise.all([api("/api/agents"), api("/api/tools")]);
@@ -143,6 +151,7 @@
     render();
   }
 
+  /** Build an entry card using text nodes for configuration values. */
   function describe(group, id, entry) {
     const row = document.createElement("article");
     row.className = "ai-settings-item";
@@ -157,8 +166,10 @@
     info.append(title);
     if (group === "agents" && selectedAgent() === id) {
       const check = connection?.id === id ? connection : {};
-      const label = ({ connected: "connected", authentication_required: "loginRequired",
-        executable_missing: "cliMissing", timeout: "connectionTimeout" })[check.code]
+      const label = ({
+        connected: "connected", authentication_required: "loginRequired",
+        executable_missing: "cliMissing", timeout: "connectionTimeout"
+      })[check.code]
         || ({ checking: "pending", unavailable: "disconnected" })[check.state] || "unchecked";
       const indicator = document.createElement("span");
       indicator.className = "ai-agent-connection";
@@ -189,7 +200,7 @@
       if (result?.checked_at) {
         const note = document.createElement("p");
         note.textContent = [result.version, result.code,
-          new Date(result.checked_at).toLocaleString()].filter(Boolean).join(" · ");
+        new Date(result.checked_at).toLocaleString()].filter(Boolean).join(" · ");
         info.append(note);
       }
     }
@@ -197,6 +208,7 @@
     return row;
   }
 
+  /** Render configuration sections without discarding an open editor draft. */
   function render() {
     byId("aiSettingsOpenLabel").textContent = byId("aiSettingsTitle").textContent = tr("title");
     byId("aiSettingsSubtitle").textContent = tr("subtitle");
@@ -292,6 +304,7 @@
     updateFooter();
   }
 
+  /** Explain the current save state independently of connection readiness. */
   function updateFooter() {
     byId("aiSettingsDone").textContent = tr(draft || defaultDraft ? "saveReturn" : "done");
     byId("aiSettingsDone").disabled = writing;
@@ -300,6 +313,7 @@
     }
   }
 
+  /** Run and poll a bounded capability check, restoring its button when finished. */
   async function probe(group, id, mode, control) {
     control.disabled = true;
     status.textContent = tr("pending");
@@ -322,6 +336,7 @@
     }
   }
 
+  /** Create labeled controls without interpreting saved configuration as HTML. */
   function field(name, labelKey, value, options) {
     const label = document.createElement("label");
     const caption = document.createElement("span");
@@ -343,6 +358,7 @@
     return control;
   }
 
+  /** Open a module-specific draft in the modal editor and remember its originating control. */
   function edit(group, id, entry = {}) {
     if (draft) {
       editorStatus.textContent = tr("resume");
@@ -378,6 +394,7 @@
     focus.focus();
   }
 
+  /** Discard the local draft and restore focus to its originating configuration section. */
   function discard() {
     const origin = draft;
     draft = undefined;
@@ -394,6 +411,7 @@
     }
   }
 
+  /** Save or remove a revision-checked draft; keep validation failures available for correction. */
   async function submit(remove = false, close = false) {
     if (!draft || writing) return;
     const inputs = form.elements;

@@ -1,3 +1,5 @@
+"""Flask workbench routes, live updates, and test-plan screenshot storage."""
+
 from __future__ import annotations
 
 import atexit
@@ -45,20 +47,24 @@ class EventBroker:
     """Small in-process pub/sub broker for browser live-reload events."""
 
     def __init__(self) -> None:
+        """Initialize the subscriber registry for this workspace process."""
         self._subscribers: list[queue.Queue[dict[str, Any]]] = []
 
     def subscribe(self) -> queue.Queue[dict[str, Any]]:
+        """Allocate an independent queue so each connected browser receives every event."""
         subscriber: queue.Queue[dict[str, Any]] = queue.Queue()
         self._subscribers.append(subscriber)
         return subscriber
 
     def unsubscribe(self, subscriber: queue.Queue[dict[str, Any]]) -> None:
+        """Remove a disconnected subscriber; repeated cleanup is harmless."""
         try:
             self._subscribers.remove(subscriber)
         except ValueError:
             pass
 
     def publish(self, event: dict[str, Any]) -> None:
+        """Fan out an event to a snapshot of the current subscriber list."""
         for subscriber in list(self._subscribers):
             subscriber.put(event)
 
@@ -223,12 +229,14 @@ def create_app(
 
     @app.after_request
     def add_no_cache_headers(response: Response) -> Response:
+        """Prevent API and workspace responses from reusing stale execution state."""
         if request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.route("/")
     def index() -> ResponseReturnValue:
+        """Render the workbench with the current package version and stylesheet revision."""
         return render_template(
             "index.html", casebook_version=__version__,
             css_revision=(Path(app.static_folder) / "app.css").stat().st_mtime_ns,
@@ -236,22 +244,27 @@ def create_app(
 
     @app.get("/favicon.ico")
     def favicon() -> ResponseReturnValue:
+        """Serve the packaged application icon."""
         return send_from_directory(app.static_folder, "favicon.svg", mimetype="image/svg+xml")
 
     @app.get("/api/summary")
     def api_summary() -> ResponseReturnValue:
+        """Return aggregate metadata for the current scan scope."""
         return jsonify(store.summary())
 
     @app.get("/api/tree")
     def api_tree() -> ResponseReturnValue:
+        """Return the directory tree used by the case navigation."""
         return jsonify(store.tree())
 
     @app.get("/api/files")
     def api_files() -> ResponseReturnValue:
+        """List parsed files in the current scan scope."""
         return jsonify(store.list_files())
 
     @app.get("/api/files/<path:file_path>")
     def api_file(file_path: str) -> ResponseReturnValue:
+        """Return a selected file or an explicit not-found response."""
         entry = store.get_file(file_path)
         if not entry:
             return jsonify({"error": f"File not found: {file_path}"}), 404
@@ -272,6 +285,7 @@ def create_app(
 
     @app.post("/api/files/<path:file_path>/renumber")
     def api_renumber_file(file_path: str) -> ResponseReturnValue:
+        """Renumber YAML case IDs and remap review marks and plan references."""
         payload = request.get_json(silent=True) or {}
         current_run_id = payload.get(
             "current_run_id") or payload.get("currentRunId")
@@ -320,10 +334,12 @@ def create_app(
 
     @app.get("/api/marks")
     def api_marks() -> ResponseReturnValue:
+        """Return persisted case review marks."""
         return jsonify(marks.all())
 
     @app.post("/api/marks/toggle")
     def api_toggle_mark() -> ResponseReturnValue:
+        """Toggle a scoped case review flag and notify connected clients."""
         payload = request.get_json(silent=True) or {}
         file_path = str(payload.get("file_path")
                         or payload.get("filePath") or "")
@@ -341,6 +357,7 @@ def create_app(
 
     @app.patch("/api/marks")
     def api_update_mark() -> ResponseReturnValue:
+        """Save review notes and flags for a scoped case."""
         payload = request.get_json(silent=True) or {}
         file_path = str(payload.get("file_path")
                         or payload.get("filePath") or "")
@@ -372,10 +389,12 @@ def create_app(
 
     @app.get("/api/test-runs")
     def api_test_runs() -> ResponseReturnValue:
+        """List test plans visible in the current scope."""
         return jsonify(runs.list_runs(scope=store.scan_dirs))
 
     @app.post("/api/test-runs")
     def api_create_test_run() -> ResponseReturnValue:
+        """Create a full or retest plan from validated scope and snapshot inputs."""
         payload = request.get_json(silent=True) or {}
         mode = str(payload.get("mode") or "full").strip().lower()
         if mode == "retest":
@@ -425,6 +444,7 @@ def create_app(
 
     @app.get("/api/test-runs/<run_id>")
     def api_test_run(run_id: str) -> ResponseReturnValue:
+        """Return one test plan and its execution results."""
         try:
             return jsonify(runs.get_run(run_id, scope=store.scan_dirs))
         except RunNotFoundError:
@@ -432,6 +452,7 @@ def create_app(
 
     @app.post("/api/test-runs/<run_id>/cases")
     def api_add_case_to_test_run(run_id: str) -> ResponseReturnValue:
+        """Add a current case snapshot to an editable plan."""
         payload = request.get_json(silent=True) or {}
         file_path = str(payload.get("file_path") or "").strip()
         case_id = str(payload.get("case_id") or "").strip()
@@ -463,10 +484,12 @@ def create_app(
 
     @app.get("/reports/<path:filename>")
     def report_file(filename: str) -> ResponseReturnValue:
+        """Serve a generated report from the project report directory."""
         return send_from_directory(store.project_root / "reports", filename)
 
     @app.patch("/api/test-runs/<run_id>")
     def api_complete_test_run(run_id: str) -> ResponseReturnValue:
+        """Complete an executed plan and generate its requested report."""
         payload = request.get_json(silent=True) or {}
         report_name = str(payload.get("report_name")
                           or payload.get("reportName") or "").strip()
@@ -531,6 +554,7 @@ def create_app(
 
     @app.patch("/api/test-runs/<run_id>/results")
     def api_update_test_result(run_id: str) -> ResponseReturnValue:
+        """Save a user-edited execution result with manual source attribution."""
         payload = request.get_json(silent=True) or {}
         file_path = str(payload.get("file_path")
                         or payload.get("filePath") or "")
@@ -566,6 +590,7 @@ def create_app(
 
     @app.post("/api/test-runs/<run_id>/results/screenshots")
     def api_upload_test_screenshot(run_id: str) -> ResponseReturnValue:
+        """Validate screenshot content and persist its file and plan metadata together."""
         file_path = str(request.form.get("file_path")
                         or request.form.get("filePath") or "")
         case_id = str(request.form.get("case_id")
@@ -624,6 +649,7 @@ def create_app(
 
     @app.delete("/api/test-runs/<run_id>/screenshots/<screenshot_id>")
     def api_delete_test_run_screenshot(run_id: str, screenshot_id: str) -> ResponseReturnValue:
+        """Remove a screenshot attachment while keeping plan metadata consistent."""
         try:
             result = runs.remove_screenshot(
                 run_id=run_id,
@@ -654,6 +680,7 @@ def create_app(
 
     @app.get("/api/test-runs/<run_id>/screenshots/<screenshot_id>")
     def api_test_run_screenshot(run_id: str, screenshot_id: str) -> ResponseReturnValue:
+        """Serve only screenshot files referenced by the selected plan."""
         try:
             data = runs.get_run(run_id, scope=store.scan_dirs)
         except RunNotFoundError:
@@ -675,6 +702,7 @@ def create_app(
 
     @app.patch("/api/cases")
     def api_update_case() -> ResponseReturnValue:
+        """Apply an optimistic YAML edit and refresh cached case data."""
         payload = request.get_json(silent=True) or {}
         file_path = str(payload.get("file_path") or "")
         case_id = str(payload.get("case_id") or "")
@@ -696,13 +724,16 @@ def create_app(
 
     @app.route("/api/refresh", methods=["GET", "POST"])
     def api_refresh() -> ResponseReturnValue:
+        """Rescan case files and publish a workspace refresh event."""
         return jsonify(refresh_and_publish("manual"))
 
     @app.get("/api/events")
     def api_events() -> ResponseReturnValue:
+        """Subscribe a browser to workspace server-sent events with disconnect cleanup."""
         subscriber = broker.subscribe()
 
         def stream() -> Iterator[str]:
+            """Send queued workspace events and keepalives until the client disconnects."""
             try:
                 yield "event: hello\ndata: {}\n\n"
                 while True:

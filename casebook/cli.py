@@ -1,3 +1,5 @@
+"""Command-line entrypoints for project setup, review, export, and AI diagnostics."""
+
 from __future__ import annotations
 
 import os
@@ -124,7 +126,10 @@ def serve_project(
     from .app import create_app
 
     class LoguruRequestHandler(WSGIRequestHandler):
+        """Route Werkzeug access messages through the configured Loguru sink."""
+
         def log(self, type: str, message: str, *args: object) -> None:
+            """Forward request messages without installing a second logging configuration."""
             level = type.upper()
             if level not in {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"}:
                 level = "INFO"
@@ -143,7 +148,8 @@ def serve_project(
             os.chdir(shell_directory)
             project_root = Path.cwd()
         except OSError as exc:
-            typer.echo("casebook serve: The working directory is unavailable. Use cd to re-enter the project directory and try again.", err=True)
+            typer.echo(
+                "casebook serve: The working directory is unavailable. Use cd to re-enter the project directory and try again.", err=True)
             raise typer.Exit(1) from exc
     try:
         scan_dirs = _validate_serve_directories(project_root, paths)
@@ -398,7 +404,8 @@ def ai_tool_call(
     from .ai.bridge import call_registered_operation
 
     try:
-        typer.echo(json.dumps(call_registered_operation(tool_id, operation_id, input_file, call_id)))
+        typer.echo(json.dumps(call_registered_operation(
+            tool_id, operation_id, input_file, call_id)))
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
@@ -413,7 +420,8 @@ def ai_acknowledge_interruption(job_id: str) -> None:
     from .ai.diagnostics import Diagnostics
 
     try:
-        Diagnostics(SettingsStore(Path.cwd()), http_operation).acknowledge_interruption(job_id)
+        Diagnostics(SettingsStore(Path.cwd()),
+                    http_operation).acknowledge_interruption(job_id)
     except AIError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc

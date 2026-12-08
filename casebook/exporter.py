@@ -1,3 +1,5 @@
+"""Export case definitions to standalone review documents and spreadsheets."""
+
 from __future__ import annotations
 
 import json
@@ -35,7 +37,8 @@ def generate_export(
     if not entries:
         raise ExportError("No test cases matched the export filters.")
 
-    data = _build_export_data(root, source_path, entries, priority_filters, tag_filters)
+    data = _build_export_data(
+        root, source_path, entries, priority_filters, tag_filters)
     target = _default_output(source_path, output_file)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
@@ -49,7 +52,8 @@ def render_export_html(data: dict[str, Any], language: str = "en") -> str:
     """Render the standalone review HTML with embedded case data."""
     language = normalize_language(language)
     t = partial(translate, language=language)
-    ui_json = json.dumps(translations(language), ensure_ascii=False).replace("</", "<\\/")
+    ui_json = json.dumps(translations(language),
+                         ensure_ascii=False).replace("</", "<\\/")
     export_json = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     title = t("Casebook Export - ") + data["title"]
     return f"""<!doctype html>
@@ -1008,7 +1012,8 @@ def _build_export_data(
     """Build the JSON payload embedded into the static review page."""
     files = [_entry_for_export(entry) for entry in entries]
     stats = _compute_export_stats(files)
-    slug = _slug(source_path.stem if source_path.is_file() else source_path.name or "casebook")
+    slug = _slug(source_path.stem if source_path.is_file()
+                 else source_path.name or "casebook")
     source_label = _source_label(project_root, source_path)
     return {
         "export_id": f"{source_label}|priority={','.join(priorities)}|tag={','.join(tags)}",
@@ -1065,7 +1070,8 @@ def _collect_entries(project_root: Path, source_path: Path) -> list[dict[str, An
     """Collect parsed Casebook entries from one YAML file or directory."""
     if source_path.is_file():
         if source_path.suffix.lower() not in {".yaml", ".yml"}:
-            raise ExportError("Export source must be a YAML file or a directory.")
+            raise ExportError(
+                "Export source must be a YAML file or a directory.")
         scan_dir = _relative_or_dot(project_root, source_path.parent)
         store = CasebookStore(project_root=project_root, scan_dirs=[scan_dir])
         store.refresh()
@@ -1176,7 +1182,8 @@ def _source_label(project_root: Path, source_path: Path) -> str:
 
 def _slug(value: str) -> str:
     """Create a filesystem-friendly name for generated downloads."""
-    slug = "".join(ch.lower() if ch.isalnum() else "-" for ch in value).strip("-")
+    slug = "".join(ch.lower() if ch.isalnum()
+                   else "-" for ch in value).strip("-")
     while "--" in slug:
         slug = slug.replace("--", "-")
     return slug or "casebook"

@@ -7,6 +7,7 @@ from pathlib import Path
 
 
 def dispatch(method, params, directory):
+    """Expose the single approved operation and return only its independently recorded receipt ID."""
     if method == "initialize":
         return {
             "protocolVersion": params.get("protocolVersion", "2024-11-05"),
@@ -23,7 +24,8 @@ def dispatch(method, params, directory):
         }]}
     if method == "tools/call":
         if params.get("name") != "run_registered_operation" or params.get("arguments", {}) != {}:
-            raise ValueError("Only the registered operation can be called without arguments.")
+            raise ValueError(
+                "Only the registered operation can be called without arguments.")
         try:
             (directory / "mcp-request").touch(exist_ok=True)
             reply = directory / "mcp-reply.json"
@@ -43,6 +45,7 @@ def dispatch(method, params, directory):
 
 
 def main(handler=dispatch):
+    """Serve newline-delimited JSON-RPC, ignoring notifications and malformed input lines."""
     directory = Path(sys.argv[1]).resolve(strict=True)
     for line in sys.stdin.buffer:
         if len(line) > 65536:
@@ -54,13 +57,15 @@ def main(handler=dispatch):
         if not isinstance(message, dict) or "id" not in message:
             continue
         try:
-            result = handler(message.get("method"), message.get("params") or {}, directory)
+            result = handler(message.get("method"),
+                             message.get("params") or {}, directory)
             reply = {"result": result}
         except LookupError:
             reply = {"error": {"code": -32601, "message": "Method not found."}}
         except (TypeError, ValueError, AttributeError):
             reply = {"error": {"code": -32602, "message": "Invalid parameters."}}
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message["id"], **reply}) + "\n")
+        sys.stdout.write(json.dumps(
+            {"jsonrpc": "2.0", "id": message["id"], **reply}) + "\n")
         sys.stdout.flush()
 
 

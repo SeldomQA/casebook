@@ -1,7 +1,11 @@
+// Run one Casebook browser action inside the ego runtime, which supplies request and taskSpace.
+// Reuse the browser profile while keeping tab ownership scoped to this execution.
+
 const fs = await import("node:fs/promises");
 const file = name => request.directory + "/" + name;
 const result = value => console.log("CASEBOOK_EGO_RESULT " + JSON.stringify(value));
 
+/** Reopen only this execution task and refuse actions while the user owns the browser task. */
 async function run() {
   const config = JSON.parse(await fs.readFile(file("browser-target.json"), "utf8"));
   const approved = new URL(config.url);
@@ -23,6 +27,8 @@ async function run() {
     return {};
   }
   const page = task.page("p1");
+
+  /** Allow in-page hash navigation but reject changes to the approved origin or path. */
   async function checkPage() {
     const actual = new URL(await page.url());
     if (actual.origin !== approved.origin || actual.pathname !== approved.pathname) {

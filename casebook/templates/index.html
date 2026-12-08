@@ -10,6 +10,7 @@
 </head>
 
 <body>
+  <!-- Source labels remain English; app.js restores and applies the saved UI language at startup. -->
   <header class="app-bar">
     <div class="app-bar-left">
       <button class="app-bar-menu" id="sidebarToggle" type="button" aria-label="Toggle sidebar" aria-expanded="true">
@@ -332,6 +333,7 @@
       <button class="primary-button" id="aiSettingsDone" type="button">Done</button>
     </footer>
   </dialog>
+  <!-- Keep the editor outside the overview dialog so native modal focus and Escape handling stay independent. -->
   <dialog class="ai-settings-editor" id="aiSettingsEditor" aria-labelledby="aiFormTitle">
     <form id="aiSettingsForm" class="ai-settings-body" hidden>
       <header class="ai-settings-editor-header">
@@ -360,6 +362,7 @@
       <div class="ai-actions" id="aiBatchActions"></div>
     </footer>
   </dialog>
+  <!-- Load shared workspace state before extensions that render settings and batch execution controls. -->
   <script src="{{ url_for('static', filename='app.js') }}"></script>
   <script src="{{ url_for('static', filename='ai-settings.js') }}"></script>
   <script src="{{ url_for('static', filename='ai-batch.js') }}"></script>

@@ -13,14 +13,21 @@ from .probes import codex_path, probe_agent, run_command
 
 
 class AgentAdapter(Protocol):
+    """Define installation, connectivity, and structured execution capabilities for an Agent."""
     capabilities: CapabilitySet
 
-    def probe(self, root, entry, local): ...
+    def probe(self, root, entry, local):
+        """Check whether the configured local adapter can be used."""
+        ...
 
-    def connect(self, root, entry, local): ...
+    def connect(self, root, entry, local):
+        """Check an actual Agent response independently of installation detection."""
+        ...
 
     def execute(self, executable, directory, prompt, schema, environment, cancel,
-                emit: Callable[[str], None], *, run=run_command, lease_fd=None, browser=False, batch=False): ...
+                emit: Callable[[str], None], *, run=run_command, lease_fd=None, browser=False, batch=False):
+        """Run a scoped Agent session and return its bounded structured JSON result."""
+        ...
 
 
 class CodexEvents:
@@ -36,6 +43,7 @@ class CodexEvents:
     items = {"command_execution": "command", "mcp_tool_call": "tool", "agent_message": "message"}
 
     def __init__(self, emit):
+        """Initialize streaming event state without retaining raw Agent messages."""
         self.emit = emit
         self.buffer = bytearray()
         self.failure = None
@@ -43,6 +51,7 @@ class CodexEvents:
         self.usage = {}
 
     def feed(self, chunk):
+        """Buffer partial stdout chunks until complete JSON event lines are available."""
         self.buffer.extend(chunk)
         while (newline := self.buffer.find(b"\n")) >= 0:
             line = bytes(self.buffer[:newline])
@@ -50,6 +59,7 @@ class CodexEvents:
             self.line(line)
 
     def line(self, line):
+        """Normalize one event and retain only supported nonnegative token counters."""
         if not line.strip():
             return
         try:
@@ -76,12 +86,14 @@ class CodexEvents:
             self.record(self.kinds.get(kind, "unknown_agent_event"))
 
     def record(self, code):
+        """Cap emitted event counts so noisy Agent output cannot flood diagnostic logs."""
         if self.count < 100:
             self.emit(code)
         self.count += 1
 
 
 def classify_failure(output):
+    """Map known CLI failure text to stable authentication or permission codes."""
     normalized = output.lower()
     if any(message in normalized for message in ("not logged in", "unauthorized", "401", "codex login")):
         return "authentication_required"
@@ -93,10 +105,12 @@ def classify_failure(output):
 
 
 class CodexAdapter:
+    """Launch Codex with the Casebook task gateway and independently validated output."""
     capabilities = CapabilitySet(structured_output=True, event_stream=True, cancellation=True)
     probe = staticmethod(probe_agent)
 
     def connect(self, root, entry, local):
+        """Check an actual Agent response independently of installation detection."""
         installed = self.probe(root, entry, local)
         if installed.state != "available":
             return installed
@@ -123,6 +137,7 @@ class CodexAdapter:
 
     def execute(self, executable, directory, prompt, schema, environment, cancel, emit, *,
                 run=run_command, lease_fd=None, browser=False, batch=False):
+        """Run a scoped Agent session and return its bounded structured JSON result."""
         result = directory / "result.json"
         schema_file = directory / "result-schema.json"
         task_file = directory / "task.txt"

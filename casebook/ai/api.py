@@ -25,6 +25,7 @@ from .http_tools import http_operation, loopback
 
 
 def probe_tool(root, tool, shared, local, mode):
+    """Distinguish configuration checks from live tool connectivity checks."""
     if not tool.get("enabled", True):
         return ProbeResult("disabled", "disabled")
     if tool["kind"] == "runner":
@@ -42,6 +43,7 @@ def probe_tool(root, tool, shared, local, mode):
 
 
 def create_blueprint(root, cases, runs, broker):
+    """Bind local AI configuration, capability checks, and execution routes to one project."""
     api = Blueprint("ai_settings", __name__)
     store = SettingsStore(root)
     diagnostics = Diagnostics(store, http_operation)
@@ -58,6 +60,7 @@ def create_blueprint(root, cases, runs, broker):
     ttl = 300
 
     def connection(key=None):
+        """Cache bounded asynchronous Agent checks by adapter and local executable identity."""
         shared, local, _, _ = store.read()
         key = key or shared.get("default_agent")
         if key is None:
@@ -86,6 +89,7 @@ def create_blueprint(root, cases, runs, broker):
     browser_checks = {}
 
     def browser_connection():
+        """Cache asynchronous blank-task browser checks without blocking settings responses."""
         local = store.read()[1]
         identity = ego_path(local)
         with lock:
@@ -103,6 +107,7 @@ def create_blueprint(root, cases, runs, broker):
             return ProbeResult("checking", "checking")
 
     def check_default_connection():
+        """Warm connection checks while keeping configuration errors local to the settings UI."""
         try:
             if connection() is not None:
                 browser_connection()
@@ -114,6 +119,7 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.before_request
     def authorize():
+        """Require loopback clients, same-origin browser writes, and the current CSRF token."""
         try:
             target = urlsplit(request.host_url)
             origin = request.headers.get("Origin")
@@ -134,18 +140,22 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.errorhandler(AIError)
     def known_error(error):
+        """Return a stable error code and its intended HTTP status."""
         return jsonify(code=error.code, error=str(error)), error.status
 
     @api.errorhandler(OSError)
     def disk_error(_error):
+        """Hide local filesystem details behind a generic storage error."""
         return jsonify(code="io_error", error="Unable to read or write the local AI files."), 500
 
     @api.get("/api/ai/settings")
     def settings():
+        """Return editable settings and the token required for same-origin mutations."""
         return jsonify(**store.public(), token=token)
 
     @api.put("/api/ai/settings")
     def update():
+        """Save a revision-checked patch and refresh affected connection checks."""
         payload = mapping(request.get_json(silent=True), "Request", ("revision", "changes"))
         config = store.update(payload.get("revision"), payload.get("changes"))
         if "default_agent" in payload["changes"] or "agents" in payload["changes"]:
@@ -156,15 +166,18 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.post("/api/ai/browser/connection")
     def check_browser_connection():
+        """Return the current browser check and resolved local executable."""
         result = asdict(browser_connection())
         result["executable"] = ego_path(store.read()[1])
         return jsonify(result)
 
     @api.post("/api/agents/<key>/connection")
     def agent_connection(key):
+        """Return or start the selected Agent connection check."""
         return jsonify(asdict(connection(key)))
 
     def describe(group):
+        """Combine configured entries with fresh probes and revision-matched diagnostic evidence."""
         config = store.public()
         with lock:
             recorded = dict(latest)
@@ -183,13 +196,16 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.get("/api/agents")
     def agents():
+        """List configured Agents and their observed readiness."""
         return describe("agents")
 
     @api.get("/api/tools")
     def tools():
+        """List registered tools and their observed readiness."""
         return describe("tools")
 
     def start(group, key):
+        """Queue a capability check and retain its result against the settings revision."""
         payload = mapping(request.get_json(silent=True), "Check request", ("mode",))
         mode = payload.get("mode", "static")
         if mode not in (("static",) if group == "agents" else ("static", "connectivity")):
@@ -201,6 +217,7 @@ def create_blueprint(root, cases, runs, broker):
         job_id = secrets.token_hex(16)
 
         def check():
+            """Normalize capability failures and publish the completed bounded probe result."""
             try:
                 result = (AGENTS[entry["adapter"]].probe(store.root, entry, local.get("agents", {}).get(key, {}))
                           if group == "agents" else probe_tool(store.root, entry, shared, local, mode))
@@ -230,14 +247,17 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.post("/api/agents/<key>/probe")
     def check_agent(key):
+        """Start an installation check for a configured Agent."""
         return start("agents", key)
 
     @api.post("/api/tools/<key>/probe")
     def check_tool(key):
+        """Start a supported configuration or connectivity check for a registered tool."""
         return start("tools", key)
 
     @api.get("/api/ai/checks/<job_id>")
     def check_status(job_id):
+        """Return an asynchronous capability check without retaining expired results."""
         with lock:
             job = checks.get(job_id)
         if job is None:
@@ -252,12 +272,14 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.post("/api/ai/diagnostics")
     def run_diagnostic():
+        """Start an idempotent Agent-to-tool readiness diagnostic."""
         bridge = request.host_url.rstrip("/") + "/api/ai/diagnostics"
         job_id = diagnostics.start(request.get_json(silent=True), request.headers.get("Idempotency-Key"), bridge)
         return jsonify(id=job_id), 202
 
     @api.get("/api/ai/diagnostics/<job_id>")
     def diagnostic_status(job_id):
+        """Return persisted diagnostic state after checking for a lost owner."""
         record = diagnostics.get(job_id)
         if record["state"] in ("queued", "running", "cancelling"):
             diagnostics.mark_interrupted(job_id)
@@ -266,10 +288,12 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.post("/api/ai/diagnostics/<job_id>/cancel")
     def cancel_diagnostic(job_id):
+        """Request cancellation of a diagnostic and return its latest state."""
         return jsonify(diagnostics.cancel(job_id))
 
     @api.post("/api/ai/diagnostics/<job_id>/tool-calls")
     def invoke_tool(job_id):
+        """Authorize a token-bound diagnostic tool call from the local bridge."""
         supplied = request.headers.get("Authorization", "")
         if not supplied.startswith("Bearer "):
             raise AIError("unauthorized", "A diagnostic token is required.", 403)
@@ -280,12 +304,14 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.get("/api/ai/diagnostics/<job_id>/events")
     def diagnostic_events(job_id):
+        """Stream ordered diagnostic events until execution reaches a terminal state."""
         cursor = request.headers.get("Last-Event-ID", request.args.get("after", "0"))
         if not re.fullmatch(r"[0-9]{1,18}", cursor):
             raise AIError("invalid_cursor", "Invalid event cursor.")
         diagnostics.get(job_id, after=int(cursor))
 
         def stream():
+            """Emit new diagnostic events after the client cursor without replaying older events."""
             position = int(cursor)
             expires = time.monotonic() + 25
             yield ": connected\n\n"
@@ -304,6 +330,7 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.get("/api/ai/diagnostics/<job_id>/artifacts/<artifact_id>")
     def diagnostic_artifact(job_id, artifact_id):
+        """Serve only the named, bounded artifacts belonging to a diagnostic."""
         record = diagnostics.get(job_id)
         files = {"manifest": "manifest.json", "receipt": "receipt.json"}
         if artifact_id not in record.get("artifact_ids", []) or artifact_id not in files:
@@ -316,14 +343,17 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.post("/api/ai/cases/preview")
     def preview_case():
+        """Return the scoped case inputs and current execution candidate."""
         return jsonify(case_execution.preview(request.get_json(silent=True)))
 
     @api.post("/api/ai/batches/preview")
     def preview_batch():
+        """Fingerprint the selected cases and their shared execution context."""
         return jsonify(batches.preview(request.get_json(silent=True)))
 
     @api.post("/api/ai/batches")
     def start_batch():
+        """Launch an idempotent batch against the previewed input fingerprint."""
         body = mapping(request.get_json(silent=True), "Batch request", ("selection", "inputs", "replace_pending"))
         with case_lock:
             result = batches.start(body.get("selection"), body.get("inputs"),
@@ -332,20 +362,24 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.get("/api/ai/batches/<batch_id>")
     def batch_status(batch_id):
+        """Return batch progress and reconcile per-case candidate state."""
         return jsonify(batches.get(batch_id))
 
     @api.post("/api/ai/batches/<batch_id>/stop")
     def stop_batch(batch_id):
+        """Persist a stop request for the selected batch."""
         return jsonify(batches.stop(batch_id))
 
     @api.post("/api/ai/cases/start")
     def start_case():
+        """Launch a scoped execution against the supplied preview fingerprint."""
         body = mapping(request.get_json(silent=True), "Case request", ("selection", "inputs"))
         with case_lock:
             return jsonify(case_execution.start(body.get("selection"), body.get("inputs"))), 202
 
     @api.post("/api/ai/cases/status")
     def case_status():
+        """Return one case execution or its requested historical record."""
         body = mapping(request.get_json(silent=True), "Case selection", ("run_id", "file_path", "case_id", "id"))
         record_id = body.get("id")
         selection = {key: body.get(key) for key in ("run_id", "file_path", "case_id")}
@@ -357,6 +391,7 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.post("/api/ai/cases/review")
     def review_case():
+        """Accept or reject a specific execution without preventing later reruns."""
         body = mapping(request.get_json(silent=True), "Case review", ("selection", "id", "accept"))
         if type(body.get("accept")) is not bool:
             raise AIError("invalid_request", "Choose whether to accept the candidate.")
@@ -369,6 +404,7 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.get("/api/ai/cases/screenshots/<screenshot_id>")
     def browser_screenshot(screenshot_id):
+        """Serve a stored browser evidence screenshot by its validated ID."""
         return send_file(case_execution.screenshot_path(screenshot_id), mimetype="image/png", max_age=0)
 
     return api

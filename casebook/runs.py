@@ -1,3 +1,5 @@
+"""Persist scoped test plans, execution results, snapshots, and screenshot metadata."""
+
 from __future__ import annotations
 
 import json
@@ -15,6 +17,7 @@ RUN_SCHEMA_VERSION = "2.0"
 
 
 def execution_source(result: dict[str, Any]) -> str | None:
+    """Prefer explicit source metadata and retain compatibility with legacy AI review markers."""
     source = result.get("execution_source")
     if source in ("ai", "manual"):
         return source
@@ -213,7 +216,8 @@ class TestRunStore:
                 if not isinstance(run, dict) or self._normalize_scope(run.get("scope")) != expected_scope:
                     raise RunNotFoundError(run_id)
             if require_in_progress and data.get("run", {}).get("status") != "in_progress":
-                raise InvalidRunError("The test plan is no longer in progress.")
+                raise InvalidRunError(
+                    "The test plan is no longer in progress.")
             key = self.key(file_path, case_id)
             case_scope = self._run_case_scope(data)
             if case_scope is not None and key not in set(case_scope):
@@ -267,7 +271,8 @@ class TestRunStore:
             if tester is not None:
                 next_result["tester"] = str(tester).strip()
             if screenshot is not None:
-                next_result["screenshots"].extend(self._normalize_screenshots([{**screenshot, "uploaded_at": now}]))
+                next_result["screenshots"].extend(
+                    self._normalize_screenshots([{**screenshot, "uploaded_at": now}]))
 
             results[key] = next_result
             run = data.setdefault("run", {})
@@ -588,7 +593,8 @@ class TestRunStore:
                     new_key = self.key(file_path, new_id)
                     if new_key not in case_scope_set:
                         continue
-                    migrated = dict(snapshot) if isinstance(snapshot, dict) else {}
+                    migrated = dict(snapshot) if isinstance(
+                        snapshot, dict) else {}
                     migrated["file_path"] = file_path
                     migrated["id"] = new_id
                     next_cases[new_key] = migrated

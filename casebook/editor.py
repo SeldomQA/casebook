@@ -1,3 +1,5 @@
+"""Edit individual YAML cases while preserving formatting and detecting stale writes."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -52,6 +54,7 @@ class CaseEditor:
     """Apply narrow browser edits back to YAML while preserving formatting."""
 
     def __init__(self, project_root: Path) -> None:
+        """Bind YAML editing and conflict checks to one resolved project root."""
         self.project_root = project_root.resolve()
         self.yaml = YAML(typ="rt")
         self.yaml.preserve_quotes = True
@@ -98,7 +101,8 @@ class CaseEditor:
             if field not in case and self._empty_missing_value(field, value):
                 continue
             if field in LIST_FIELDS:
-                self._set_field(case, field, self._list_value(value, case.get(field)))
+                self._set_field(case, field, self._list_value(
+                    value, case.get(field)))
             elif field == "auto":
                 self._set_field(case, field, bool(value))
             elif field == "description":
@@ -109,7 +113,8 @@ class CaseEditor:
                     LiteralScalarString(text) if "\n" in text else text,
                 )
             else:
-                self._set_field(case, field, "" if value is None else str(value))
+                self._set_field(
+                    case, field, "" if value is None else str(value))
 
     def _empty_missing_value(self, field: str, value: Any) -> bool:
         """Avoid adding empty optional fields to otherwise clean YAML cases."""

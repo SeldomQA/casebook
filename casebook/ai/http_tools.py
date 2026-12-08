@@ -15,11 +15,15 @@ MAX_BODY = 64 * 1024
 
 
 class NoRedirect(HTTPRedirectHandler):
+    """Keep registered requests on their original endpoint by refusing redirects."""
+
     def redirect_request(self, *args, **kwargs):
+        """Return no replacement request so urllib reports the redirect as an HTTP response."""
         return None
 
 
 def loopback(host):
+    """Recognize localhost and loopback IP literals without resolving arbitrary hostnames."""
     if host == "localhost":
         return True
     try:
@@ -29,6 +33,7 @@ def loopback(host):
 
 
 def read_bounded(response):
+    """Read at most 64 KiB of response data under an overall body-read deadline."""
     deadline = time.monotonic() + 3
     raw = bytearray()
     while len(raw) <= MAX_BODY and time.monotonic() < deadline:
@@ -43,6 +48,7 @@ def read_bounded(response):
 
 def http_operation(address, inspect_only=False, include_body=False, *, method="GET", body=None,
                    expected_status=None, path_template=None, response_fields=None, credential_var=None):
+    """Call a loopback endpoint and return bounded observations with credential redaction."""
     target = urlsplit(address)
     allowed = loopback(target.hostname) and target.scheme in ("http", "https")
     if inspect_only:
@@ -60,12 +66,14 @@ def http_operation(address, inspect_only=False, include_body=False, *, method="G
     if credential_var:
         secret = os.environ.get(credential_var, "")
         if not secret or "\r" in secret or "\n" in secret:
-            raise AIError("credential_unavailable", "The configured credential is unavailable.")
+            raise AIError("credential_unavailable",
+                          "The configured credential is unavailable.")
         headers["Authorization"] = "Bearer " + secret
     request = Request(address, data=None if body is None else json.dumps(body).encode(),
                       method=method, headers=headers)
 
     def observe(response, status):
+        """Separate HTTP assertion failures from transport failures and filter retained evidence."""
         ok = status == expected_status if expected_status is not None else 200 <= status < 300
         result = {"ok": ok, "state": "available" if ok else "unavailable",
                   "code": f"http_{status}", "http_status": status, "method": method,

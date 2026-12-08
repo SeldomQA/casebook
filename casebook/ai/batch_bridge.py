@@ -10,6 +10,7 @@ from .stdio_bridge import dispatch, main
 
 
 def batch_dispatch(method, params, directory):
+    """Correlate each Agent action with one atomic file request and its matching reply."""
     if method == "tools/list":
         return {"tools": [{"name": "batch_action", "description": (
             "Work on the approved batch. Browser/tool return real observations and evidence IDs. "

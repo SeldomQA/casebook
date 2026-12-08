@@ -1,3 +1,5 @@
+"""Generate standalone HTML execution reports, including portable screenshot evidence."""
+
 from __future__ import annotations
 
 import json
@@ -934,6 +936,7 @@ def _normalize_screenshots(value: Any) -> list[dict[str, Any]]:
 
 
 def _embed_browser_screenshots(records: list[CaseRecord], root: Path, run_id: str) -> None:
+    """Embed available AI browser evidence as data URLs so reports remain portable."""
     if not run_id or Path(run_id).name != run_id or run_id in (".", ".."):
         return
     directory = root / "test-runs" / "screenshots" / run_id
