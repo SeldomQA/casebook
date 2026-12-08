@@ -1,5 +1,6 @@
 """Verify that the bundled TodoMVC scaffold is usable without machine-local demo data."""
 
+from importlib import resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -33,13 +34,13 @@ class TodoTemplateTests(unittest.TestCase):
         self.assertFalse((self.root / "docs/templates").exists())
         self.assertFalse((self.root / ".agents/skills/casebook-test-process-record").exists())
 
-    def test_packaged_case_skill_matches_repository_guidance(self):
-        """New projects must receive the maintained case-generation guidance, not an obsolete copy."""
+    def test_generated_agent_guidance_matches_bundled_template(self):
+        """Initialize guidance from package resources without requiring repository-root copies."""
         relative = Path(".agents/skills/casebook-test-cases/SKILL.md")
-        repository = Path(__file__).resolve().parents[1]
-        self.assertEqual((self.root / relative).read_bytes(), (repository / relative).read_bytes())
+        template = resources.files("casebook").joinpath("project_template")
+        self.assertEqual((self.root / relative).read_bytes(), template.joinpath(relative.as_posix()).read_bytes())
         instructions = (self.root / "AGENTS.md").read_text(encoding="utf-8")
-        self.assertEqual(instructions, (repository / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertEqual(instructions, template.joinpath("AGENTS.md").read_text(encoding="utf-8"))
         self.assertNotIn("casebook-test-process-record", instructions)
 
     def test_default_ai_context_resolves_all_docs_for_the_todo_case_path(self):
