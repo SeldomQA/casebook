@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "casebook"
-version = "0.11.0"
+version = "1.0.0"
 description = "A local browser and editor for YAML test cases."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,22 +19,22 @@ dependencies = [
 [project.scripts]
 casebook = "casebook.cli:main"
 
-[tool.setuptools]
-packages = ["casebook"]
+[tool.setuptools.packages.find]
+include = ["casebook", "casebook.ai*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 casebook = [
+  "ai/ego_step.js",
   "templates/*.html",
   "static/*.svg",
   "static/*.css",
   "static/*.js",
   "project_template/AGENTS.md",
+  "project_template/.casebook/ai.yaml",
   "project_template/.agents/skills/casebook-test-cases/SKILL.md",
-  "project_template/.agents/skills/casebook-test-process-record/SKILL.md",
-  "project_template/.agents/skills/casebook-test-process-record/agents/openai.yaml",
   "project_template/.vscode/settings.json",
-  "project_template/docs/requirements/login.md",
-  "project_template/docs/templates/l2-test-process-record.md",
-  "project_template/releases/example/login.yaml",
+  "project_template/docs/requirements/todos/*.md",
+  "project_template/releases/example/todos.yaml",
   "project_template/schema/test-case-schema.json",
 ]
