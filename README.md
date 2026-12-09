@@ -1,289 +1,179 @@
 # Casebook
 
-Casebook 是面向 AI Agent 时代的测试用例工程化工作流。
+Casebook 是面向 AI Agent 的本地测试工程工作台，连接需求、YAML 用例、测试执行和证据报告。
 
-> 测试工程师应该使用 Lingma、Trae、Codex、Claude Code、Cursor 等 AI Agent 在项目中理解需求、生成用例、重构用例；Casebook 负责把这些工程化用例变成可以本地浏览、评审、标记、执行和生成报告的工作台。
+AI Agent 负责理解需求、设计和维护用例，也可以在执行阶段自主分组、准备数据、操作工具和检查结果；Casebook 负责管理测试范围、编排执行、提供已配置的工具能力、保存证据与统计；QA 负责评审用例、判断结果并决定是否写入测试计划。
 
-Casebook 不是另一个测试用例管理平台，而是在 AI Agent 时代重新定义测试用例资产该如何被创建、维护和使用。
+## 定位与分工
 
-## 设计理念
+测试资产以文件保存在自己的工程中：需求放在 `docs/requirements/`，用例放在 `releases/`，执行结果和报告分别保存。可通过 Git 进行协作、审查和追踪。
 
-传统测试用例管理的常见思路是：上传需求到平台，生成 XMind 或 Excel，用例再被下载、导入、复制、维护。即使接入了 AI，本质上仍然是把 AI 包装进平台流程里，测试用例依旧是孤立的表格资产。
+| 角色 | 职责 |
+| --- | --- |
+| 🧑 QA | 判断需求与风险覆盖，选择执行范围，复核证据，确认正式结果。 |
+| 🤖 AI Agent | 生成和维护 YAML；执行时理解共享资料，规划顺序，准备与清理测试数据，逐项验证。 |
+| 🧰 Casebook | 浏览、评审、轻量编辑和计划管理；配置与检测 Agent、浏览器和工具；编排批次、保留证据、写入结果和生成报告。 |
+| 📐 Schema 与用例技能 | 约束用例结构，指导可独立、可重复执行的测试设计。 |
+| 🌿 Git | 管理工程资产的版本与协作，不参与实际执行结果的判断。 |
 
-Casebook 的设计从一开始就是 AI-native 的工程项目：
+当前能力需要区分两个阶段：
 
-- 需求文档放在 `docs/requirements/`，成为 AI 理解业务的输入。
-- 测试设计方法写进 `.agents/skills/`，让 AI 知道如何像测试人员一样设计用例。
-- 用例结构由 `schema/test-case-schema.json` 约束，保证 AI 输出稳定可校验。
-- YAML 用例存放在 `releases/`，可以被 Git 管理、Code Review、回滚和追踪。
-- 评审标记、执行结果和报告数据独立保存，不污染用例定义。
-- 本地 Web UI 只负责查看、评审、标记、轻量编辑、执行和报告，不试图替代 AI Agent 的生成能力。
+- **编写用例**：在测试工程中使用能够读写文件的 AI Agent，按工程内的技能和 Schema 生成、补充或重构 YAML。
+- **内置 AI 执行**：当前接入本机 **Codex CLI**，由 Casebook 提供任务和工具桥；浏览器场景使用 **ego lite**，其他场景可绑定已登记的本机回环 HTTP 操作或 pytest 执行器。
 
-因此，Casebook 不是把 AI 当作平台上的一个“生成按钮”，而是把 AI Agent 当作测试用例工程的主要生产力。
-
-
-### Casebook 下的分工
-
-- **🧑 人负责判断**：需求是否理解正确、风险是否覆盖充分、用例是否值得执行、失败是否真实有效。
-- **🤖 AI Agent 负责生产**：读取需求和技能包，生成、补充、删除、重构 YAML 用例。
-- **📐 Schema 负责约束**：保证用例结构稳定，降低 AI 输出漂移。
-- **🌿 Git 负责协作**：让用例变成可审查、可追踪、可回滚的工程资产。
-- **🧰 Casebook 负责工作台**：浏览、筛选、标记、轻量编辑、执行统计和报告生成。
+Casebook 会参与执行能力的接入和控制。Agent 在本次配置的范围与能力内决定如何检查；不依赖它任意调用本机已安装的其他技能或 MCP 服务。
 
 ## 完整工作流程
 
-Casebook 推荐的流程是一个闭环：
+![Casebook 测试工程闭环](./images/flow-1.0.png)
 
-![Casebook AI-native 测试用例工程流程](./images/flow.png)
+1. 在测试工程中整理需求、环境和执行说明。
+2. 让 AI Agent 根据技能和 Schema 生成或维护 YAML 用例。
+3. 使用 Casebook 评审用例、标记问题并建立测试计划；也可导出静态 HTML 分发评审。
+4. 人工执行，或选择一条/多条用例交给一个 Agent 批次任务。
+5. 查看实际观察、截图和逐项结果；采纳 AI 结果后才更新计划，必要时重新执行或重新写入。
+6. 完成计划并生成报告，用执行发现继续完善需求和用例。
 
-```text
-docs/requirements/ 需求文档
-  + .agents/skills/ 测试设计技能包
-  + schema/test-case-schema.json 格式约束
-    -> AI Agent 理解需求并生成 YAML 用例
-    -> releases/<需求或版本目录>/<功能>.yaml
-    -> casebook export <需求或版本目录>
-    -> 可分发的静态 HTML 评审/冒烟用例包
-    -> casebook serve <需求或版本目录>
-    -> 本地浏览、评审、标记、轻量编辑、执行
-    -> .casebook/marks.json + test-runs/<run-id>.json
-    -> 完成测试计划并输入报告名称
-    -> reports/<报告名称>.html
-    -> 也可使用 casebook report <run-file> 单独生成
-```
-
-这也是 Casebook 和一般AI测试用例平台最大的区别：
-
-| 对比维度 | 一般 AI 测试用例平台 | Casebook |
-| --- | --- | --- |
-| 中心 | 测试管理平台 | Git 仓库 + AI Agent |
-| AI 角色 | 生成用例文本的接口 | 理解需求、维护用例、重构资产的生产者 |
-| 用例资产 | 平台数据库记录 | YAML 文件 |
-| 需求资产 | 平台字段、附件、富文本 | `docs/requirements/` 中的 Markdown/文档 |
-| 约束方式 | 平台表单和后端校验 | `schema/test-case-schema.json` |
-| 协作方式 | 平台流程 | Git diff / PR / Code Review |
-| 人的工作 | 填表、编辑、维护状态 | Review、判断、执行、验收 |
-| 去掉 AI 后 | 平台仍完整运行 | Casebook 仍能浏览/执行，但用例生产和持续维护能力大幅下降 |
-
-传统平台本质上是“人填数据，AI 辅助生成”。Casebook 本质上是“AI 维护工程资产，人做质量判断”。
-
+用例定义和执行证据分开保存：修改用例不会把评审备注、执行状态或 AI 结果写回 YAML。
 
 ## 安装
 
-
-在本仓库中安装：
-
-```bash
-pip install casebook
-```
-
-安装后可以使用：
+安装已发布的版本：
 
 ```bash
+python -m pip install casebook
 casebook --help
-                                                                                              
- Usage: casebook [OPTIONS] COMMAND [ARGS]...                                                   
-                                                                                               
- Render, review, and edit YAML test cases locally.                                             
-                                                                                               
-╭─ Options ───────────────────────────────────────────────────────────────────────────────────╮
-│ --version          Show the Casebook version and exit.                                      │
-│ --help             Show this message and exit.                                              │
-╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ──────────────────────────────────────────────────────────────────────────────────╮
-│ serve  Start the local Casebook web UI.                                                     │
-│ init   Create a new Casebook test case project.                                             │
-│ export Export YAML test cases to a standalone review HTML file.                             │
-│ report Generate an HTML test report from a test run JSON file.                              │
-│ renumber  Renumber test case IDs in one YAML file.                                          │
-╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-
 ```
 
-## Casebook 使用旅程
+开发 Casebook 本身时，在源码仓库中使用可编辑安装，便于 CLI 直接使用当前源码：
 
-下面用一个从需求到报告的完整闭环，快速跑通 Casebook。
+```bash
+python -m pip install -e .
+casebook --version
+```
 
-### 1. 创建用例工程
+Python 要求为 3.10 或以上。普通评审、编辑、导出和报告不需要 Agent；使用内置 AI 执行还需要可工作的 Codex CLI，以及相应的浏览器或工具。当前 AI 执行的进程锁依赖 POSIX 环境。
 
-先创建一个新的 Casebook 项目：
+| 命令 | 用途 |
+| --- | --- |
+| `casebook init <目录>` | 创建测试工程。 |
+| `casebook serve <用例目录>` | 启动本地工作台。 |
+| `casebook export <文件或目录>` | 导出可离线打开的 HTML 用例评审页。 |
+| `casebook report <执行记录.json>` | 从计划执行记录生成 HTML 测试报告。 |
+| `casebook renumber <用例文件>` | 按 YAML 顺序整理用例 ID。 |
+
+## 从 TodoMVC 示例开始
+
+### 1. 创建测试工程
 
 ```bash
 casebook init my-casebook
 cd my-casebook
 ```
 
-初始化后，你会得到一套标准工程结构：
+初始化后的主要文件：
 
 ```text
 my-casebook/
   AGENTS.md
   .agents/skills/casebook-test-cases/SKILL.md
-  docs/requirements/login.md
-  releases/example/login.yaml
+  .casebook/ai.yaml
+  .vscode/settings.json
+  docs/requirements/todos/
+    README.md
+    functional-requirements.md
+    execution-guide.md
+  releases/example/todos.yaml
   schema/test-case-schema.json
 ```
 
-其中 `docs/requirements/login.md` 和 `releases/example/login.yaml` 是一组配套示例，可以直接用来体验完整流程。
+TodoMVC 示例包含 10 条用例，覆盖创建、输入校验、状态切换、编辑、筛选、删除、批量操作和刷新持久化。演示站点无需登录；访问站点及 AI 服务仍需要相应网络条件。
 
-### 2. 启动本地工作台
+以上路径属于生成的测试工程。Casebook 源码中的初始化资源只维护在 `casebook/project_template/`，不在仓库根目录保留副本。初始化不附带历史执行数据、本机可执行文件路径或固定的测试过程记录模板。
 
-如果使用初始化自带示例，可以运行：
+### 2. 启动工作台并评审
 
 ```bash
 casebook serve releases/example
 ```
 
-默认地址：
-
-```text
-http://127.0.0.1:8089
-```
-
-启动成功后，Casebook 会使用系统默认浏览器打开本地工作台。如果只需要启动服务而不打开浏览器，可使用：
+默认访问地址为 `http://127.0.0.1:8089`。启动后会打开系统默认浏览器；只启动服务可使用：
 
 ```bash
-casebook serve releases/example --no-open
+cd my-casebook/
+casebook serve
 ```
 
-工作台默认使用英文。右上角的语言下拉框显示当前语言，可在 `English` 和 `中文` 之间切换；语言选择保存在当前浏览器中。通过工作台生成测试报告时，报告会沿用当前语言。
+![Casebook 用例工作台](./images/test-case-1.0.png)
 
-Casebook 会在启动前校验扫描目录。目录不存在、路径无效或目标不是目录时，会直接输出错误并退出，不再启动空工作区。例如：
+- 按文件、优先级、Mark、关键词和计划执行结果浏览用例。
+- 展开查看前置条件、步骤、预期结果和标签；点击用例 ID 可以复制。
+- 标记问题、记录评审备注，或轻量编辑已有用例并保存到 YAML。
+- 新增、删除、拆分或重构用例，继续交给 Agent 修改工程文件。
+- 右上角支持 `English` / `中文`，选择保存在当前浏览器中，不翻译用例正文。
 
-```text
-casebook serve: directory not found: releases/v1-auth
-```
+### 3. 创建计划并选择执行方式
 
-### 3. 评审和轻量编辑用例
-
-![Casebook 查看测试用例](./images/test-case.png)
-
-在本地工作台中，你可以：
-
-- 按文件浏览 YAML 用例。
-- 按优先级、Mark 状态和关键词筛选用例。
-- 展开用例查看前置条件、步骤和预期结果。
-- 点击用例 ID 即可复制，方便把准确 ID 交给 AI Agent 继续修改对应用例。
-- 使用 Mark 标记需要关注或后续调整的用例。
-- 对已有用例做轻量编辑，并保存回 YAML 文件。
-- 通过 `Plans` 列查看用例所属计划；在 Edit 抽屉中可将已有用例加入指定的进行中计划。
-- 评审插入或删除用例后，使用 `ID sorting` 按当前 YAML 顺序重排用例 ID。
-
-> 如果评审后需要新增、删除、拆分或重构用例，推荐继续交给 AI Agent 修改 YAML，而不是在页面中逐条维护。
-> Casebook 的“加入计划”只修改计划范围，不会在页面中创建 YAML 用例。新用例仍应由 AI Agent 写入 `releases/`。
-
-同一 YAML 文件可以包含多种 ID 前缀。`ID sorting` 会按前缀分别编号，每种前缀以首次出现的编号和位数为起点。选择进行中的测试计划后仍可重排，当前计划中的 `case_scope` 和已有执行结果会随 ID 映射迁移；已完成计划不可重排。
-
-在大屏展开用例时，左侧 Preconditions、Steps、Expected Results 卡片会自动匹配右侧评审或执行面板的高度；窄屏保持上下排列。
-
-### 4. 导出静态 HTML 用例包
-
-如果评审场景无法使用自己的电脑，或者需要把冒烟用例发给开发，可以将 YAML 用例导出为一个可离线打开的 HTML：
-
-![Casebook 测试计划](./images/test-case-html.png)
-
-```bash
-casebook export releases/example
-```
-
-默认目录会聚合为一个 HTML，例如：
-
-```text
-releases/example -> casebook-example.html
-```
-
-也可以导出单个 YAML，或指定输出文件：
-
-```bash
-casebook export releases/example/login.yaml
-casebook export releases/example --output login-review.html
-```
-
-导出的 HTML 是评审视图，支持搜索、筛选、展开/收起，并内置 `Mark` 标记和备注。标记和备注保存在浏览器本地，也可以通过 `Export review notes` 下载为 JSON。
-
-可以按标签或优先级导出部分用例：
-
-```bash
-casebook export releases/example --tag smoke
-casebook export releases/example --priority P0
-casebook export releases/example --language zh-CN
-```
-
-### 5. 创建测试计划并执行用例
+点击 `Manage plan` 创建或选择测试计划。`Full run` 覆盖当前启动范围；`Retest failed/blocked/deferred` 从已完成计划中选择失败、阻塞或延期用例，新计划从未测试开始。
 
 ![Casebook 测试计划](./images/test-plan.png)
 
-测试计划默认不影响用例评审。进入执行阶段后，点击顶部的 `Manage plan` 打开右侧测试计划抽屉：
+**人工执行**：在结果下拉框选择状态，展开后填写实际结果、备注、缺陷和截图。人工修改执行记录后，来源标签更新为 `Manual`（中文为“人工”）。
 
-- 创建或选择测试计划。新计划支持 `Full run` 和 `Retest failed/blocked/deferred` 两种模式。
-- `Full run` 覆盖当前启动范围内全部用例；`Retest failed/blocked/deferred` 基于已完成的上一轮，只带入失败、阻塞和延期用例。
-- 为每条用例选择 `Passed`、`Failed`、`Blocked` 或 `Deferred`。
-- 展开用例记录执行备注、实际结果、JIRA 缺陷链接和截图证据。
-- 在主页面查看执行进度条和统计数据；未选择计划时，进度区域自动隐藏。
-- 当前选择的测试计划按启动范围保存在浏览器中，刷新页面后会自动恢复；计划不存在或不属于当前范围时自动取消选择。
-- 计划模式隐藏 Edit，只保留执行结果操作，避免执行过程中误改用例定义。
-- 未选择计划时，可从用例 Edit 抽屉选择一个进行中的计划并点击 `Add to plan`；新加入的用例从 `Untested` 开始。
-- 计划模式允许使用 `ID sorting` 整理当前文件的 ID，并保留当前计划中已执行用例的状态、备注、实际结果、缺陷和截图。
-- 所有用例处理完后，填写测试环境、测试人员和报告名称，点击 `Complete plan & generate report` 完成计划并生成报告。
-- 如果本轮范围内仍有 `Untested` 用例，计划不能完成，也不能生成最终报告。
+**AI 执行**：先打开左侧的 `AI settings`（AI 配置），确认 Codex 和所需执行能力已连通。初始化的 `.casebook/ai.yaml` 已关联 TodoMVC 用例、需求资料和浏览器目标。
 
-执行数据会保存到：
+1. 勾选需要执行的用例；`Select all` / “全选”针对当前筛选可见的用例。
+2. 点击 `AI execution` / “AI执行”，查看范围和共享资料预览后启动。
+3. Agent 在同一个批次会话中理解去重后的需求资料，自主安排顺序、复用兼容状态并逐条提交结果。
+4. 在批次结果中查看通过、失败、阻塞或错误、实际观察、逐项核对和截图。
+5. QA 决定是否写入计划。可以暂不采纳并再次执行，也可以将已有结果重新写入计划。
 
-```text
-test-runs/<run-id>.json
-```
+![Casebook AI 用例执行流程](./images/AI-execution-process.png)
 
-这些数据不会写入 YAML 用例文件，而是作为后续生成测试报告的依据。新建计划使用 `schema_version: "2.0"`：`cases` 保存计划创建或用例加入计划时的轻量快照，`results` 独立保存执行状态和证据。这样后续调整、重排或删除 YAML 用例时，已执行计划的历史报告仍能保持原始用例信息；旧版计划 JSON 仍可继续读取和生成报告。
+图中的“保存执行结果”与“写入计划”是两个步骤：批次结果会保留，只有采纳后才成为计划结果。执行错误表示这次任务未产生可用结果，需要排查或重试。
 
-### 6. 生成 HTML 测试报告
+Agent 可以自主准备前置数据，并在取证后清理本次数据、恢复状态。页面已有数据不应直接判为阻塞；断言含义和无关数据仍需保留。
 
-推荐直接在测试计划抽屉中生成报告：
+**AI 执行率 = 计划中 AI 来源且通过的用例数 ÷ 计划总用例数 × 100%**。例如 100 条用例中有 30 条由 AI 跑通并写入计划，执行率为 `30.00%`。AI 尝试过但失败、阻塞或出错，不计入跑通数量；`auto: true` 也不代表已经由 AI 执行。
 
-1. 确保当前计划没有 `Untested` 用例。
-2. 填写测试环境、测试人员和报告名称。
-3. 点击 `Complete plan & generate report`。
-4. 生成成功后点击 `Open generated report`。
+### 4. 完成计划并生成报告
 
-报告默认保存到：
+所有计划内用例均有通过、失败、阻塞或延期结果后，在计划抽屉填写环境、测试人员和报告名称，点击 `Complete plan & generate report`。仍有未测试用例时不能完成计划。
 
-```text
-reports/<报告名称>.html
-```
-
-已经完成的计划可以重新填写报告名称并点击 `Generate report` 再次生成。
-
-计划抽屉会按名称列出该计划已经生成的报告。再次使用同名报告时会覆盖原 HTML 文件并更新原记录，不会产生重复条目。
-
-仍然可以通过命令行从测试计划 JSON 单独生成报告：
-
-```bash
-casebook report test-runs/run-20260625093000-login-smoke.json --output reports/login-smoke.html
-casebook report test-runs/run-20260625093000-login-smoke.json --output reports/login-smoke-zh.html --language zh-CN
-```
-
-将命令中的 run 文件名替换成你本地 `test-runs/` 目录下实际生成的文件。
+报告保存到 `reports/`。已完成计划可再次生成；同名报告覆盖原文件并更新记录。
 
 ![Casebook HTML 测试报告](./images/test-report.png)
 
-报告包含：
+报告包含计划信息、完成率、执行分布和风险信息。“AI 执行数”统计 AI 来源且通过的用例；执行详情的结果旁展示 AI / 人工来源，展开后显示文件、执行时间、实际结果、缺陷和截图。
 
-- 测试计划、范围、环境、测试人员和时间信息。
-- 独立配色的执行摘要卡片和完成率。
-- 执行状态分布、失败/阻塞优先级等质量信号。
-- Failed Cases 和 Blocked Cases 重点关注列表。
-- 默认收起的完整执行明细，可展开查看备注、实际结果、缺陷、截图和执行时间。
+也可以从已有执行记录生成报告。以下文件名仅为示例，请替换成本机实际记录：
 
-到这里，一个从需求、AI 生成用例、本地评审、用例执行到 HTML 测试报告的 Casebook 闭环就完成了。
+```bash
+casebook report test-runs/run-20261208090000-todos.json --output reports/todos.html
+casebook report test-runs/run-20261208090000-todos.json --output reports/todos-zh.html --language zh-CN
+```
 
+工作台生成的报告沿用当前界面语言。已经导出的 HTML 不会随服务更新自动变化，需要重新生成。
 
-## 更多使用说明
+## 资产与执行记录
 
-README 只保留产品理念和快速旅程，完整教程放在独立文档中，避免首次阅读过长：
+| 位置 | 内容 |
+| --- | --- |
+| `docs/requirements/`、`releases/` | 需求与 YAML 用例定义。 |
+| `.casebook/ai.yaml` | 共享的 Agent、资料关联和工具配置。 |
+| `.casebook/ai-local.yaml` | 本机路径和凭据环境变量引用，按本机情况单独配置。 |
+| `.casebook/marks.json` | 工作台评审标记与备注。 |
+| `.casebook/case-batches/`、`case-executions/`、`case-evidence/` | AI 批次进度、执行历史和截图证据，均位于 `.casebook/` 下。 |
+| `test-runs/` | 计划快照、正式结果及计划截图。 |
+| `reports/` | 从工作台生成的 HTML 测试报告。 |
 
-- [使用 AI Agent 生成用例](./docs/casebook-instructions.md#使用-ai-agent-生成用例)
-- [用例评审与计划归属](./docs/casebook-instructions.md#用例评审与计划归属)
-- [用例 ID 重排](./docs/casebook-instructions.md#用例-id-重排)
-- [静态 HTML 用例导出](./docs/casebook-instructions.md#静态-html-用例导出)
-- [测试计划与用例执行](./docs/casebook-instructions.md#测试计划与用例执行)
-- [项目状态文件](./docs/casebook-instructions.md#项目状态文件)
-- [HTML 测试报告](./docs/casebook-instructions.md#html-测试报告)
+新计划使用 `schema_version: "2.0"`，将用例快照 `cases` 与执行结果 `results` 分开保存。报告优先读取快照，旧版记录仍可读取。
+
+## 详细说明
+
+- [使用说明与命令](./docs/casebook-instructions.md)
+- [AI 配置](./docs/casebook-instructions.md#ai-配置)
+- [Agent 批次执行与结果复核](./docs/casebook-instructions.md#agent-批次执行与结果复核)
+- [执行技术架构](./docs/casebook-instructions.md#执行技术架构)
+- [YAML 用例格式与设计约定](./docs/test-case-format.md)
+- [版本更新记录](./CHANGES.md)
