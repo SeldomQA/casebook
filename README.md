@@ -25,7 +25,7 @@ Casebook 会参与执行能力的接入和控制。Agent 在本次配置的范�
 
 ## 完整工作流程
 
-![Casebook 测试工程闭环](./images/flow-1.0.png)
+![Casebook 测试工程闭环](./images/flow.png)
 
 1. 在测试工程中整理需求、环境和执行说明。
 2. 让 AI Agent 根据技能和 Schema 生成或维护 YAML 用例。
@@ -104,7 +104,7 @@ cd my-casebook/
 casebook serve
 ```
 
-![Casebook 用例工作台](./images/test-case-1.0.png)
+![Casebook 用例工作台](./images/test-case.png)
 
 - 按文件、优先级、Mark、关键词和计划执行结果浏览用例。
 - 展开查看前置条件、步骤、预期结果和标签；点击用例 ID 可以复制。
