@@ -23,7 +23,7 @@ class SettingsStore:
     """Separate shareable project configuration from machine-local overrides."""
 
     editable = ("default_agent", "agents", "tools",
-                "environments", "requirements_dir", "browser")
+                "environments", "requirements_dir", "browser", "agent_paths")
 
     def __init__(self, root: Path):
         self.root = root.resolve()
@@ -117,6 +117,7 @@ class SettingsStore:
                 "browser": local.get("browser", {}),
                 "agents": shared.get("agents", {}), "tools": shared.get("tools", {}),
                 "environments": environments,
+                "agent_paths": {key: item["executable"] for key, item in local.get("agents", {}).items()},
                 "local_agents": list(local.get("agents", {})),
                 "local_entrypoints": list(local.get("entrypoints", {}))}
 
@@ -176,6 +177,8 @@ class SettingsStore:
                                     entry = {
                                         **entry, "operations": previous["operations"]}
                             entries[entry_id] = entry
+                elif field == "agent_paths":
+                    continue  # Validate against the resulting adapter regardless of patch order.
                 elif field == "browser":
                     browser = mapping(value, "Browser update", ("executable",))
                     executable = browser.get("executable")
@@ -196,11 +199,24 @@ class SettingsStore:
                     shared[field] = value
             shared.setdefault("version", 1)
             validate_shared(shared)
+            names = {"codex": ("codex",), "qoder": ("qoder", "qodercli", "qoderclicn", "qodercn"),
+                     "qoder-cn": ("qoderclicn", "qodercn"), "workbuddy": ("codebuddy", "cbc")}
+            for key, value in mapping(changes.get("agent_paths", {}), "Agent paths").items():
+                identifier(key, "Agent ID")
+                if value is None:
+                    local.get("agents", {}).pop(key, None)
+                    continue
+                adapter = shared.get("agents", {}).get(key, {}).get("adapter")
+                path = Path(string(value, "Agent executable"))
+                if (not path.is_absolute() or path.name not in names.get(adapter, ())
+                        or not path.is_file() or not os.access(path, os.X_OK)):
+                    raise AIError("invalid_config", "Choose an executable CLI for this Agent using its absolute path.")
+                local.setdefault("agents", {})[key] = {"executable": value}
             output = io.StringIO()
             YAML(typ="rt").dump(shared, output)
-            if any(field != "browser" for field in changes):
+            if changes.keys() - {"browser", "agent_paths"}:
                 self._write(output.getvalue())
-            if "browser" in changes:
+            if "browser" in changes or "agent_paths" in changes:
                 output = io.StringIO()
                 YAML(typ="rt").dump(local, output)
                 self._write(output.getvalue(), "ai-local.yaml")

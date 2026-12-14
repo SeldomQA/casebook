@@ -7,6 +7,7 @@ import json
 import re
 import hmac
 import secrets
+import shlex
 from threading import Lock
 import time
 from urllib.parse import urlsplit
@@ -15,7 +16,7 @@ from flask import Blueprint, Response, jsonify, request, send_file
 
 from .config import SettingsStore
 from .contracts import AIError, ProbeResult, endpoint, mapping
-from .probes import runner_entry
+from .probes import agent_path, runner_entry
 from .adapters import AGENTS
 from .diagnostics import Diagnostics
 from .case_execution import CaseExecution
@@ -59,7 +60,7 @@ def create_blueprint(root, cases, runs, broker):
     connections = {}
     ttl = 300
 
-    def connection(key=None):
+    def connection(key=None, *, retry=False):
         """Cache bounded asynchronous Agent checks by adapter and local executable identity."""
         shared, local, _, _ = store.read()
         key = key or shared.get("default_agent")
@@ -75,7 +76,10 @@ def create_blueprint(root, cases, runs, broker):
         with lock:
             now = time.monotonic()
             for item, (future, started) in tuple(connections.items()):
-                if future.done() and now - started > (120 if future.result().state == "available" else 45):
+                if not future.done():
+                    continue
+                available = future.result().state == "available"
+                if now - started > (120 if available else 45) or (retry and item == identity):
                     del connections[item]
             if identity in connections:
                 future, _ = connections[identity]
@@ -158,7 +162,7 @@ def create_blueprint(root, cases, runs, broker):
         """Save a revision-checked patch and refresh affected connection checks."""
         payload = mapping(request.get_json(silent=True), "Request", ("revision", "changes"))
         config = store.update(payload.get("revision"), payload.get("changes"))
-        if "default_agent" in payload["changes"] or "agents" in payload["changes"]:
+        if "default_agent" in payload["changes"] or "agents" in payload["changes"] or "agent_paths" in payload["changes"]:
             check_default_connection()
         if "browser" in payload["changes"]:
             browser_connection()
@@ -174,7 +178,16 @@ def create_blueprint(root, cases, runs, broker):
     @api.post("/api/agents/<key>/connection")
     def agent_connection(key):
         """Return or start the selected Agent connection check."""
-        return jsonify(asdict(connection(key)))
+        result = asdict(connection(key, retry=request.args.get("retry") == "1"))
+        if result["code"] in ("authentication_required", "quota_exceeded", "unsupported_cli"):
+            shared, local, _, _ = store.read()
+            adapter = shared["agents"][key]["adapter"]
+            executable = agent_path(adapter, local.get("agents", {}).get(key, {}).get("executable"))
+            if executable:
+                result["command"] = shlex.quote(executable)
+                if adapter == "qoder" and executable.split("/")[-1] in ("qoderclicn", "qodercn"):
+                    result["variant"] = "qoder-cn"
+        return jsonify(result)
 
     def describe(group):
         """Combine configured entries with fresh probes and revision-matched diagnostic evidence."""

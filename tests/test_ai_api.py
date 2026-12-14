@@ -3,9 +3,12 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import time
 from unittest.mock import patch
 
 from casebook.app import EventBroker, create_app
+from casebook.ai.adapters import AGENTS
+from casebook.ai.contracts import ProbeResult
 
 
 class AiApiTests(unittest.TestCase):
@@ -46,6 +49,50 @@ class AiApiTests(unittest.TestCase):
         body = {"revision": response.json["revision"], "changes": {"unknown_setting": True}}
         self.assertEqual(self.client.put("/api/ai/settings", json=body, headers=self.headers).status_code, 400)
         self.assertEqual((self.root / ".casebook/ai.yaml").read_bytes(), original)
+
+    def test_agent_path_is_local_validated_and_clearable(self):
+        binary = self.root / "qoderclicn"
+        binary.touch()
+        binary.chmod(0o755)
+        def save(revision, **changes):
+            return self.client.put("/api/ai/settings", headers=self.headers,
+                                   json={"revision": revision, "changes": changes})
+        revision = self.settings["revision"]
+        for path in ("qoderclicn", str(self.root / "missing"), str(binary)):
+            response = save(revision, agent_paths={"cn": path}, agents={"cn": {"adapter": "codex"}})
+            self.assertEqual(response.status_code, 400)
+        response = save(revision, agent_paths={"cn": str(binary)}, agents={"cn": {"adapter": "qoder-cn"}})
+        self.assertEqual(response.json["agent_paths"], {"cn": str(binary)})
+        self.assertNotIn(str(binary), (self.root / ".casebook/ai.yaml").read_text())
+        cleared = save(response.json["revision"], agent_paths={"cn": None})
+        self.assertEqual(cleared.json["agent_paths"], {})
+
+    def test_retry_refreshes_both_failed_and_successful_checks(self):
+        url = "/api/agents/wb/connection"
+
+        def check(suffix=""):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                response = self.client.post(url + suffix, json={}, headers=self.headers)
+                self.assertEqual(response.status_code, 200)
+                if response.json["state"] != "checking":
+                    return response.json["code"]
+                suffix = ""
+                time.sleep(.01)
+            self.fail("Agent check did not finish")
+
+        with patch.object(AGENTS["workbuddy"], "connect", side_effect=[
+            ProbeResult("unavailable", "authentication_required"), ProbeResult("available", "connected"),
+            ProbeResult("unavailable", "timeout"),
+        ]) as probe:
+            self.client.put("/api/ai/settings", headers=self.headers, json={
+                "revision": self.settings["revision"], "changes": {"agents": {"wb": {"adapter": "workbuddy"}}}})
+            self.assertEqual(check(), "authentication_required")
+            self.assertEqual(check(), "authentication_required")
+            self.assertEqual(check("?retry=1"), "connected")
+            self.assertEqual(check(), "connected")
+            self.assertEqual(check("?retry=1"), "timeout")
+            self.assertEqual(probe.call_count, 3)
 
     def test_browser_origin_cannot_call_the_diagnostic_token_bridge(self):
         response = self.client.post("/api/ai/diagnostics/fixture/tool-calls", json={}, headers=self.headers)
