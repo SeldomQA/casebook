@@ -3745,6 +3745,33 @@ body.sidebar-collapsed .sidebar-tools {
   background: #c95a65;
 }
 
+.ai-agent-connection[data-state="warning"]::before {
+  background: #e68a12;
+}
+
+.ai-agent-connection[data-state="disabled"]::before {
+  background: #b9bfc7;
+}
+
+.ai-settings-editor.ai-agent-help {
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+
+.ai-agent-help code {
+  display: block;
+  padding: 10px;
+  margin-bottom: 8px;
+  background: #eef4fc;
+  color: #264d78;
+  user-select: all;
+}
+
+.ai-agent-help a {
+  display: block;
+  margin: 16px 0;
+}
+
 .ai-settings-item>div:first-child {
   min-width: 0;
 }

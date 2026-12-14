@@ -49,9 +49,32 @@
     pending: ["Checking…", "正在检查…"],
     connected: ["Connected", "已连通"],
     unchecked: ["Connection unchecked", "尚未检查"],
-    disconnected: ["Connection unavailable", "暂未连通"],
-    loginRequired: ["Sign in to Codex", "请登录 Codex"],
-    cliMissing: ["Codex CLI not found", "未找到 Codex CLI"],
+    disconnected: ["Connection failed", "连接失败"],
+    adapter: ["Agent CLI", "Agent CLI"],
+    quotaExceeded: ["Usage quota exhausted", "使用额度不足"],
+    outdated: ["Version too old", "版本过低"],
+    loginRequired: ["Awaiting authorization", "等待登录授权"],
+    cliMissing: ["CLI not detected", "未检测到 CLI"],
+    install: ["Download and install", "下载安装"],
+    specify: ["Set path", "指定路径"],
+    login: ["Authorize", "登录授权"],
+    upgrade: ["How to upgrade", "查看升级方式"],
+    usage: ["View usage", "查看额度"],
+    retry: ["Recheck", "重新检测"],
+    cliPath: ["Local CLI absolute path (optional)", "CLI 本机绝对路径（可选）"],
+    duplicate: ["ID already exists", "标识已存在，请换一个标识"],
+    copy: ["Copy command", "复制命令"],
+    copied: ["Copied", "已复制"],
+    official: ["Official installation guide", "官方安装说明"],
+    npmHint: ["If using npm, run in Terminal. Otherwise see the official guide.", "使用 npm 时可在终端执行以下命令。其他安装方式见官方说明。"],
+    loginHint: ["Run in Terminal, authorize in your browser, then recheck.", "在终端运行以下命令，完成浏览器授权后返回并重新检测。"],
+    desktopAuthHint: ["The bundled CLI cannot access your desktop session. Install the standalone CodeBuddy CLI and select its path.",
+      "内置 CLI 未取得桌面授权。请安装独立的 CodeBuddy CLI，登录后指定独立 CLI 的路径。"],
+    workbuddyLogin: ["Run in Terminal and follow the login prompts, then recheck.", "在终端运行以下命令，按提示登录后返回并重新检测。"],
+    codexUsage: ["Check the signed-in account’s usage.", "查看当前账号的 Codex 用量。"],
+    qoderUsage: ["Open Settings → Usage on the Qoder site.", "登录 Qoder 官网，打开 Settings → Usage。"],
+    "qoder-cnUsage": ["Enter /usage in Qoder CN CLI.", "在 Qoder CN CLI 交互会话中输入 /usage 查看剩余额度。"],
+    workbuddyUsage: ["Open Profile → Plan and usage.", "进入个人中心 → 套餐与用量，查看剩余积分。"],
     connectionTimeout: ["Connection timed out", "连接超时"],
     saved: ["Settings saved.", "设置已保存。"],
     none: ["No entries configured.", "暂无配置。"],
@@ -65,35 +88,131 @@
   let writing = false;
   let records = {};
   let defaultDraft;
-  let connection;
+  const providers = {
+    codex: { name: "Codex CLI", cli: "codex", pkg: "@openai/codex",
+      docs: "https://developers.openai.com/codex/cli/", usage: "https://chatgpt.com/codex/settings/usage" },
+    qoder: { name: "Qoder CLI", cli: "qodercli", pkg: "@qoder-ai/qodercli",
+      docs: "https://docs.qoder.com/cli/installation", usage: "https://qoder.com/" },
+    "qoder-cn": { name: "Qoder CN CLI", cli: "qoderclicn", pkg: "@qodercn-ai/qoderclicn",
+      docs: "https://docs.qoder.cn/cli/installation", usage: "https://docs.qoder.cn/cli/usage" },
+    workbuddy: { name: "WorkBuddy", cli: "codebuddy", pkg: "@tencent-ai/codebuddy-code",
+      docs: "https://www.codebuddy.cn/docs/cli/installation", usage: "https://www.codebuddy.cn/docs/workbuddy/Usage" },
+  };
+  const connections = new Map();
   let browserConnection;
 
-  const selectedAgent = () => defaultDraft ? defaultDraft.value : config?.default_agent;
+  function agentStatus(entry, check) {
+    if (entry.enabled === false) return ["disabled", "disabled", "enabled"];
+    if (!check || check.state === "checking") return ["checking", "pending"];
+    switch (check.code) {
+      case "executable_missing":
+      case "executable_error":
+      case "unexpected_executable": return ["unavailable", "cliMissing", "install", "specify"];
+      case "authentication_required":
+      case "desktop_auth_unavailable": return ["warning", "loginRequired", "login"];
+      case "unsupported_cli": return ["warning", "outdated", "upgrade"];
+      case "quota_exceeded": return ["warning", "quotaExceeded", "usage"];
+      case "connected": return ["available", "connected", "retry"];
+      default: return ["unavailable", "disconnected", "retry"];
+    }
+  }
 
-  /** Poll the selected Agent only while the current settings view still owns the response. */
-  async function updateConnection() {
-    const id = selectedAgent();
-    connection = id ? { id, state: "checking" } : undefined;
-    const pending = connection;
+  function updateConnection() {
+    connections.clear();
+    for (const [id, entry] of Object.entries(config.agents)) {
+      if (entry.enabled !== false) checkAgent(id);
+    }
     render();
-    if (!id) return;
+  }
+
+  async function checkAgent(id, retry = false) {
+    const pending = { state: "checking" };
+    connections.set(id, pending);
+    if (retry) render();
     try {
-      while (connection === pending && dialog.open) {
-        const result = await api(`/api/agents/${encodeURIComponent(id)}/connection`, "POST", {});
-        if (connection !== pending || !dialog.open) return;
+      while (connections.get(id) === pending && dialog.open) {
+        const result = await api("/api/agents/" + encodeURIComponent(id) + "/connection" + (retry ? "?retry=1" : ""), "POST", {});
+        retry = false;
+        if (connections.get(id) !== pending || !dialog.open) return;
         if (result.state !== "checking") {
-          connection = { id, ...result };
+          connections.set(id, result);
           render();
           return;
         }
         await new Promise(resolve => setTimeout(resolve, 750));
       }
     } catch {
-      if (connection === pending && dialog.open) {
-        connection = { id, state: "unavailable" };
+      if (connections.get(id) === pending && dialog.open) {
+        connections.set(id, { state: "unavailable" });
         render();
       }
     }
+  }
+
+  async function enableAgent(id, entry) {
+    if (writing || draft) return;
+    writing = true;
+    updateFooter();
+    try {
+      config = await api("/api/ai/settings", "PUT", {
+        revision: config.revision, changes: { agents: { [id]: { ...entry, enabled: true } } },
+      });
+      if (defaultDraft) defaultDraft.revision = config.revision;
+      if (dialog.open) checkAgent(id, true);
+    } catch (error) { status.textContent = error.message; }
+    finally { writing = false; render(); }
+  }
+
+  function agentHelp(id, entry, check, action) {
+    const adapter = check.variant || entry.adapter;
+    const provider = providers[adapter];
+    const help = document.createElement("dialog");
+    help.className = "ai-settings-editor ai-agent-help";
+    const add = (tag, text) => {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      help.append(node);
+      return node;
+    };
+    const command = text => {
+      const code = add("code", text);
+      const copy = button("copy", async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          copy.textContent = tr("copied");
+        } catch { window.getSelection().selectAllChildren(code); }
+      });
+      help.append(copy);
+    };
+    const title = provider.name + " · " + tr(action);
+    help.setAttribute("aria-label", title);
+    add("h3", title);
+    const bundled = check.code === "desktop_auth_unavailable";
+    if (action === "install" || action === "upgrade" || bundled) {
+      if (bundled) add("p", tr("desktopAuthHint"));
+      add("p", tr("npmHint"));
+      command("npm install -g " + provider.pkg + "@latest");
+    }
+    if (action === "login") {
+      add("p", tr(adapter === "workbuddy" ? "workbuddyLogin" : "loginHint"));
+      command((check.command || provider.cli) + (adapter === "workbuddy" ? "" : " login"));
+    }
+    if (action === "usage") add("p", tr(adapter + "Usage"));
+    const link = add("a", tr(action === "usage" ? "usage" : "official"));
+    link.href = action === "usage" ? provider.usage : provider.docs;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const actions = add("div", "");
+    actions.className = "ai-actions";
+    if (bundled || action === "install") actions.append(button("specify", () => {
+      help.close();
+      edit("agents", id, entry, true);
+    }));
+    actions.append(button("retry", () => { help.close(); checkAgent(id, true); }),
+      button("close", () => help.close()));
+    help.onclose = () => help.remove();
+    document.body.append(help);
+    help.showModal();
   }
 
   /** Refresh browser connectivity without applying an obsolete executable result. */
@@ -164,30 +283,33 @@
       entry.label && id, entry.kind && tr(entry.kind), entry.entrypoint_ref,
     ].filter(Boolean).join(" · ");
     info.append(title);
-    if (group === "agents" && selectedAgent() === id) {
-      const check = connection?.id === id ? connection : {};
-      const label = ({
-        connected: "connected", authentication_required: "loginRequired",
-        executable_missing: "cliMissing", timeout: "connectionTimeout"
-      })[check.code]
-        || ({ checking: "pending", unavailable: "disconnected" })[check.state] || "unchecked";
+    const actions = document.createElement("div");
+    actions.className = "ai-actions";
+    if (group === "agents") {
+      const check = connections.get(id);
+      const [state, label, ...controls] = agentStatus(entry, check);
       const indicator = document.createElement("span");
       indicator.className = "ai-agent-connection";
-      indicator.dataset.state = check.state || "unchecked";
+      indicator.dataset.state = state;
       indicator.setAttribute("role", "status");
       indicator.textContent = tr(label);
-      if (check.version) indicator.title = check.version;
+      indicator.title = [check?.version, check?.code].filter(Boolean).join(" · ");
       info.append(indicator);
-    }
-    if (subtitle.textContent) info.append(subtitle);
-    row.append(info);
-    if (entry.enabled === false) {
+      for (const action of controls) {
+        actions.append(button(action, () => {
+          if (action === "enabled") return enableAgent(id, entry);
+          if (action === "retry") return checkAgent(id, true);
+          if (action === "specify") return edit(group, id, entry, true);
+          agentHelp(id, entry, check, action);
+        }));
+      }
+    } else if (entry.enabled === false) {
       const disabled = document.createElement("p");
       disabled.textContent = tr("disabled");
       info.append(disabled);
     }
-    const actions = document.createElement("div");
-    actions.className = "ai-actions";
+    if (subtitle.textContent) info.append(subtitle);
+    row.append(info);
     actions.append(button("edit", () => edit(group, id, entry)));
     const descriptor = records[group]?.[id];
     for (const mode of group === "agents" ? [] : ["static", "connectivity"]) {
@@ -286,7 +408,7 @@
           defaultDraft = select.value === (config.default_agent || "") ? undefined : {
             value: select.value || null, revision: defaultDraft?.revision || config.revision,
           };
-          updateConnection();
+          updateFooter();
         };
         label.append(select);
         section.append(label);
@@ -359,7 +481,7 @@
   }
 
   /** Open a module-specific draft in the modal editor and remember its originating control. */
-  function edit(group, id, entry = {}) {
+  function edit(group, id, entry = {}, specify = false) {
     if (draft) {
       editorStatus.textContent = tr("resume");
       if (!editor.open) editor.showModal();
@@ -380,9 +502,25 @@
       focus.required = true;
       focus.readOnly = !!id;
       focus.pattern = "[a-z][a-z0-9_\\-]{0,63}";
-      field("label", "label", entry.label);
+      const name = field("label", "label", entry.label);
       field("enabled", "enabled", entry.enabled !== false);
       if (group === "agents") {
+        const adapter = field("adapter", "adapter", entry.adapter || "codex", Object.keys(providers));
+        const path = field("executable", "cliPath", config.agent_paths?.[id]);
+        path.placeholder = tr("autoDetect");
+        const identifier = focus;
+        let lastId = "", lastLabel = "";
+        const suggest = () => {
+          if (id) return;
+          const base = adapter.value + "-local";
+          let suggestion = base;
+          for (let n = 2; Object.hasOwn(config.agents, suggestion); n++) suggestion = base + "-" + n;
+          if (!identifier.value || identifier.value === lastId) identifier.value = lastId = suggestion;
+          if (!name.value || name.value === lastLabel) name.value = lastLabel = providers[adapter.value].name;
+        };
+        suggest();
+        adapter.onchange = suggest;
+        if (specify) focus = path;
         const currentDefault = defaultDraft ? defaultDraft.value : config.default_agent;
         field("default", "default", !!id && currentDefault === id);
       } else if (entry.kind === "http") field("health_path", "path", entry.health_path);
@@ -425,7 +563,7 @@
     else {
       entry = { enabled: inputs.enabled.checked };
       if (value("label")) entry.label = value("label");
-      if (group === "agents") entry.adapter = "codex";
+      if (group === "agents") entry.adapter = value("adapter");
       else {
         entry.kind = draft.entry.kind || "runner";
         if (entry.kind === "runner") entry.entrypoint_ref = value("entrypoint_ref");
@@ -438,6 +576,14 @@
     const changes = group === "browser" ? { browser: entry }
       : group === "requirements" ? { requirements_dir: entry } : { [group]: { [id]: entry } };
     if (group === "agents") {
+      if (!draft.id && Object.hasOwn(config.agents, id)) {
+        editorStatus.textContent = tr("duplicate");
+        return;
+      }
+      const path = remove ? "" : value("executable");
+      if (path !== (config.agent_paths?.[id] || "") || (path && entry.adapter !== draft.entry.adapter)) {
+        changes.agent_paths = { [id]: path || null };
+      }
       if (entry?.enabled && inputs.default.checked) changes.default_agent = id;
       else if ((defaultDraft ? defaultDraft.value : config.default_agent) === id) changes.default_agent = null;
     }
@@ -500,7 +646,7 @@
   };
   byId("aiSettingsClose").onclick = () => dialog.close();
   dialog.addEventListener("close", () => {
-    connection = undefined;
+    connections.clear();
     browserConnection = undefined;
     if (draft) discard();
     open.focus();

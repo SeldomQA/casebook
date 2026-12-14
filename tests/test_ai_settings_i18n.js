@@ -18,10 +18,10 @@ function settings(readyState, language = 'en') {
   }
   getElementById('languageToggle').value = language;
   getElementById('aiSettingsOpenLabel').textContent = 'AI settings';
-  vm.runInNewContext(source, {
+  const agentStatus = vm.runInNewContext(source.replace('})();', 'return agentStatus; })();'), {
     document: { readyState, getElementById, addEventListener(name, callback) { events.set(name, callback); } },
   });
-  return { nodes, events };
+  return { nodes, events, agentStatus };
 }
 
 test('saved Chinese is rendered on page initialization without opening AI settings', () => {
@@ -44,4 +44,20 @@ test('a settings script loaded after DOM initialization renders the current lang
   const { nodes, events } = settings('complete', 'zh-CN');
   assert.equal(events.size, 0);
   assert.equal(nodes.get('aiSettingsOpenLabel').textContent, 'AI 配置');
+});
+
+test('each Agent status offers the matching recovery actions, disabled takes priority', () => {
+  const { agentStatus } = settings('complete');
+  for (const [code, expected] of Object.entries({
+    executable_missing: ['unavailable', 'cliMissing', 'install', 'specify'],
+    authentication_required: ['warning', 'loginRequired', 'login'],
+    desktop_auth_unavailable: ['warning', 'loginRequired', 'login'],
+    unsupported_cli: ['warning', 'outdated', 'upgrade'],
+    quota_exceeded: ['warning', 'quotaExceeded', 'usage'],
+    timeout: ['unavailable', 'disconnected', 'retry'],
+    connected: ['available', 'connected', 'retry'],
+  })) {
+    assert.deepEqual([...agentStatus({}, { code })], expected);
+    assert.deepEqual([...agentStatus({enabled: false}, { code })], ['disabled', 'disabled', 'enabled']);
+  }
 });
