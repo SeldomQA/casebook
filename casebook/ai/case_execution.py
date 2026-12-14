@@ -1,4 +1,4 @@
-"""Run a scoped case with the local Codex CLI and save a candidate for review."""
+"""Run a scoped case with the configured Agent CLI and save a candidate for review."""
 
 from fnmatch import fnmatchcase
 import hashlib
@@ -13,7 +13,7 @@ from .config import fcntl
 from .adapters import AGENTS
 from .browser_bridge import browser_target, ego_path, run_ego
 from .contracts import AIError, endpoint, identifier, mapping, project_relative
-from .probes import codex_path, run_command, runner_entry
+from .probes import agent_path, codex_path, run_command, runner_entry
 from .operations import registered_http
 from ..runs import AI_REVIEW_MARKER, InvalidRunError, RunNotFoundError
 
@@ -133,7 +133,7 @@ def validate_candidate(candidate, count, evidence):
     """Require one ordered check per assertion and actual evidence for claimed matches."""
     def invalid():
         """Create the shared candidate-validation error without leaking malformed model output."""
-        return AIError("invalid_candidate", "Codex returned an invalid or unsupported candidate.")
+        return AIError("invalid_candidate", "The Agent returned an invalid or unsupported candidate.")
     if not isinstance(candidate, dict) or set(candidate) != {"status", "actual_result", "checks"}:
         raise invalid()
     status = candidate["status"]
@@ -241,8 +241,12 @@ class CaseExecution:
             if values[2] not in empty_cases:
                 empty_selector = None
         default = shared.get("default_agent")
-        executable = codex_path(local.get("agents", {}).get(
-            default, {}).get("executable"))
+        agent = shared.get("agents", {}).get(default, {})
+        adapter = agent.get("adapter", "codex")
+        override = local.get("agents", {}).get(default, {}).get("executable")
+        executable = None
+        if agent.get("enabled", True):
+            executable = codex_path(override) if adapter == "codex" else agent_path(adapter, override)
         baseline = {
             "run_status": run["run"].get("status"),
             "result": run.get("results", {}).get(key),
@@ -250,7 +254,8 @@ class CaseExecution:
         }
         task = {"selection": payload, "case": case, "context": refs, "baseline": baseline,
                 "tool_id": tool_id, "operation_id": operation_id, "tool_inputs": tool_inputs, "revision": revision,
-                "browser_url": browser_url, "browser_empty_selector": empty_selector}
+                "browser_url": browser_url, "browser_empty_selector": empty_selector,
+                "agent_id": default, "agent_adapter": adapter}
         return task, executable, tool, shared, local
 
     def location(self, selection):
@@ -333,7 +338,8 @@ class CaseExecution:
                 "browser_url": task["browser_url"], "browser_available": bool(ego_path(local)) if task["browser_url"] else False,
                 "browser_requires_empty": bool(task["browser_empty_selector"]),
                 "effect": tool["operations"][task["operation_id"]].get("effect", "read") if task["operation_id"] else None,
-                "codex_available": bool(executable), "in_progress": task["baseline"]["run_status"] == "in_progress",
+                "agent_id": task["agent_id"], "agent_adapter": task["agent_adapter"],
+                "agent_available": bool(executable), "codex_available": bool(executable), "in_progress": task["baseline"]["run_status"] == "in_progress",
                 "context": [{k: v for k, v in doc.items() if k != "content"} for doc in task["context"]],
                 "record": self.status(selection), "history": self.history(selection)}
 
@@ -365,7 +371,7 @@ class CaseExecution:
                 "case_changed", "The case, plan or settings changed. Reopen the preview.", 409)
         if not executable:
             raise AIError("executable_missing",
-                          "Codex was not found. Install it or set CODEX_BIN.")
+                          "The Agent CLI was not found. Check the selected Agent and local executable configuration.")
         if task["browser_url"] and not ego_path(local):
             raise AIError("browser_missing",
                           "Start Casebook with ego-browser on PATH.")
@@ -426,7 +432,7 @@ class CaseExecution:
         """Record a candidate or stable execution error and always release an owned lease."""
         selection = task["selection"]
         try:
-            with tempfile.TemporaryDirectory(prefix="casebook-codex-") as folder:
+            with tempfile.TemporaryDirectory(prefix="casebook-agent-") as folder:
                 directory = Path(folder)
                 evidence = operation(directory) if operation else None
                 if task["browser_url"]:
@@ -490,7 +496,7 @@ class CaseExecution:
         environment = {"PYTHONPATH": str(
             Path(__file__).resolve().parents[2]), "EGO_BROWSER_BIN": browser_cli}
         try:
-            candidate = AGENTS["codex"].execute(executable, directory, prompt, SCHEMA, environment,
+            candidate = AGENTS[task.get("agent_adapter", "codex")].execute(executable, directory, prompt, SCHEMA, environment,
                                                 lambda: False, lambda _event: None, lease_fd=lease_fd, browser=True)
         finally:
             if (directory / "ego-space.json").exists():
@@ -531,6 +537,11 @@ class CaseExecution:
                           "tool": task["tool_id"], "evidence": evidence}, ensure_ascii=False),
             encoding="utf-8",
         )
+        if task.get("agent_adapter") in ("qoder", "qoder-cn", "workbuddy"):
+            result = AGENTS[task["agent_adapter"]].execute(executable, directory, prompt.read_text(encoding="utf-8"),
+                                             SCHEMA, {}, lambda: False, lambda _event: None,
+                                             tool_free=True, run=run_command)
+            return validate_candidate(result, len(task["case"]["expected_results"]), evidence)
         allowed = ("HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "CODEX_HOME",
                    "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY")
         env = {key: os.environ[key] for key in allowed if key in os.environ}

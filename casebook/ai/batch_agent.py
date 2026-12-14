@@ -54,8 +54,8 @@ class AgentBatch:
                 raise AIError(
                     "case_changed", "A case or its context changed after the batch preview.", 409)
             if not executable:
-                raise AIError("executable_missing", "Codex is unavailable.")
-            executables.add(executable)
+                raise AIError("executable_missing", "The Agent is unavailable.")
+            executables.add((task.get("agent_adapter", "codex"), executable))
             self.tasks[key] = {"index": index, "task": task,
                                "tool": tool, "shared": shared, "local": local}
             refs = []
@@ -95,7 +95,7 @@ class AgentBatch:
             batch["context_stats"] = {"unique_documents": len(documents), "case_count": len(cases),
                                       "prompt_bytes": len(raw.encode()), "agent_sessions": 0}
             self.batches.save(batch)
-        return next(iter(executables)), manifest
+        return next(iter(executables))[1], manifest
 
     def receipt(self, key, evidence, screenshot=None):
         """Persist real execution evidence and copy screenshots before returning an evidence ID."""
@@ -322,9 +322,10 @@ class AgentBatch:
             browser_cli = ego_path(next(iter(self.tasks.values()))["local"])
             if browser_cli:
                 environment["EGO_BROWSER_BIN"] = browser_cli
-            result = AGENTS["codex"].execute(executable, self.directory, prompt, FINAL_SCHEMA,
-                                             environment, cancelled, lambda _event: None,
-                                             lease_fd=lease.fileno(), batch=True)
+            adapter = next(iter(self.tasks.values()))["task"].get("agent_adapter", "codex")
+            result = AGENTS[adapter].execute(executable, self.directory, prompt, FINAL_SCHEMA,
+                                            environment, cancelled, lambda _event: None,
+                                            lease_fd=lease.fileno(), batch=True)
             expected = {key for key, entry in self.tasks.items()
                         if "scope" in entry}
             if not isinstance(result, dict) or not isinstance(result.get("submitted"), list):

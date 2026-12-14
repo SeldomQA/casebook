@@ -151,6 +151,58 @@ class BatchTests(unittest.TestCase):
         for image in images:
             self.assertTrue((self.root / image["path"]).is_file())
 
+    def test_qoder_batch_uses_selected_adapter(self):
+        from casebook.ai.qoder import QoderAdapter
+        store = SettingsStore(self.root)
+        store.update(store.public()["revision"], {
+            "agents": {"qoder-local": {"adapter": "qoder", "enabled": True}},
+            "default_agent": "qoder-local",
+        })
+
+        def agent(executable, directory, *_args, **_kwargs):
+            self.assertEqual(executable, "/fake/qoder")
+            keys = [item["case_key"] for item in json.loads((directory / "manifest.json").read_text())["cases"]]
+            for key in keys:
+                response = call_batch(directory, {"action": "submit", "case_key": key,
+                                      "candidate": candidate("blocked"), "evidence_ids": []})
+                self.assertNotIn("error", response)
+            return {"submitted": keys}
+
+        with patch("casebook.ai.case_execution.agent_path", return_value="/fake/qoder"), \
+                patch.object(QoderAdapter, "execute", side_effect=agent) as qoder, \
+                patch.object(CodexAdapter, "execute") as codex:
+            started, _ = self.launch("qoder-batch")
+            result = self.wait(started["id"])
+            self.assertEqual(result["state"], "completed", result)
+            qoder.assert_called_once()
+            codex.assert_not_called()
+
+    def test_workbuddy_batch_uses_selected_adapter(self):
+        from casebook.ai.workbuddy import WorkBuddyAdapter
+        store = SettingsStore(self.root)
+        store.update(store.public()["revision"], {
+            "agents": {"workbuddy-local": {"adapter": "workbuddy", "enabled": True}},
+            "default_agent": "workbuddy-local",
+        })
+
+        def agent(executable, directory, *_args, **_kwargs):
+            self.assertEqual(executable, "/fake/codebuddy")
+            keys = [item["case_key"] for item in json.loads((directory / "manifest.json").read_text())["cases"]]
+            for key in keys:
+                response = call_batch(directory, {"action": "submit", "case_key": key,
+                                      "candidate": candidate("blocked"), "evidence_ids": []})
+                self.assertNotIn("error", response)
+            return {"submitted": keys}
+
+        with patch("casebook.ai.case_execution.agent_path", return_value="/fake/codebuddy"), \
+                patch.object(WorkBuddyAdapter, "execute", side_effect=agent) as workbuddy, \
+                patch.object(CodexAdapter, "execute") as codex:
+            started, _ = self.launch("workbuddy-batch")
+            result = self.wait(started["id"])
+            self.assertEqual(result["state"], "completed", result)
+            workbuddy.assert_called_once()
+            codex.assert_not_called()
+
     def seed_candidates(self, key="seed"):
         def agent(_adapter, _exe, directory, *_args, **_kwargs):
             manifest = json.loads((directory / "manifest.json").read_text())

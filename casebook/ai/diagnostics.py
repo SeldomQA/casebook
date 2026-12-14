@@ -17,7 +17,7 @@ from xml.etree import ElementTree
 from .adapters import AGENTS
 from .config import fcntl
 from .contracts import AIError, endpoint, identifier, mapping
-from .probes import codex_path, run_command, runner_entry
+from .probes import agent_path, run_command, runner_entry
 from .operations import RegisteredTool, registered_http, validate_inputs
 
 
@@ -99,11 +99,11 @@ class Diagnostics:
         tool = shared.get("tools", {}).get(tool_id)
         if not agent or not tool or not agent.get("enabled", True) or not tool.get("enabled", True):
             raise AIError("entry_missing", "Choose an enabled Agent and tool.")
-        executable = codex_path(local.get("agents", {}).get(
+        executable = agent_path(agent["adapter"], local.get("agents", {}).get(
             agent_id, {}).get("executable"))
         if not executable:
             raise AIError("executable_missing",
-                          "Codex executable is unavailable.")
+                          "The Agent executable is unavailable.")
         if payload.get("template", "readiness") != "readiness":
             raise AIError("invalid_template",
                           "The diagnostic template is unsupported.")

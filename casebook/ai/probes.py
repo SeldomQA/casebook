@@ -78,6 +78,53 @@ def codex_path(override=None):
     return shutil.which("codex")
 
 
+def qoder_path(override=None, *, cn=False):
+    """Resolve an explicit Qoder executable, environment override, or supported CLI name."""
+    configured = override or os.environ.get("QODER_CN_BIN" if cn else "QODER_BIN")
+    if configured:
+        return configured
+    names = ("qoderclicn", "qodercn") if cn else ("qoder", "qodercli", "qoderclicn", "qodercn")
+    for name in names:
+        executable = shutil.which(name)
+        if executable:
+            return executable
+    # Desktop launches may not inherit the shell PATH updated by the installer.
+    for name in names:
+        executable = Path.home() / ".local" / "bin" / name
+        if executable.is_file() and os.access(executable, os.X_OK):
+            return str(executable)
+    return None
+
+
+def workbuddy_path(override=None):
+    """Resolve WorkBuddy's bundled CLI or an explicitly installed CodeBuddy CLI."""
+    if override or os.environ.get("WORKBUDDY_BIN"):
+        return override or os.environ["WORKBUDDY_BIN"]
+    for name in ("codebuddy", "cbc"):
+        executable = shutil.which(name)
+        if executable:
+            return executable
+        executable = Path.home() / ".local" / "bin" / name
+        if executable.is_file() and os.access(executable, os.X_OK):
+            return str(executable)
+    standalone = Path.home() / ".local/share/casebook/workbuddy-cli/node_modules/.bin/codebuddy"
+    if standalone.is_file() and os.access(standalone, os.X_OK):
+        return str(standalone)
+    bundle = "WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy"
+    for folder in (Path("/Applications"), Path.home() / "Applications"):
+        executable = folder / bundle
+        if executable.is_file() and os.access(executable, os.X_OK):
+            return str(executable)
+    return None
+
+
+def agent_path(adapter, override=None):
+    """Resolve only executables belonging to a supported adapter."""
+    if adapter == "qoder-cn":
+        return qoder_path(override, cn=True)
+    return {"codex": codex_path, "qoder": qoder_path, "workbuddy": workbuddy_path}[adapter](override)
+
+
 def probe_agent(root, entry, local):
     """Check CLI installation and required flags without starting a QA execution."""
     if not entry.get("enabled", True):

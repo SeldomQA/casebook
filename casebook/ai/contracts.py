@@ -72,7 +72,7 @@ def validate_shared(data):
     for key, entry in agents.items():
         identifier(key, "Agent ID")
         validate_entry(entry, ("label", "enabled", "adapter"), f"Agent {key}")
-        if entry.get("adapter") != "codex":
+        if entry.get("adapter") not in ("codex", "qoder", "qoder-cn", "workbuddy"):
             raise AIError("unsupported_adapter",
                           "The configured Agent adapter is unsupported.")
     default = data.get("default_agent")
