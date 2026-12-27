@@ -13,7 +13,6 @@ from casebook.ai.contracts import AIError
 from casebook.ai.probes import probe_agent, run_command, runner_entry
 
 
-@unittest.skipUnless(os.name == "posix", "Process-group cancellation requires POSIX")
 class ProcessTests(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
@@ -33,8 +32,8 @@ class ProcessTests(unittest.TestCase):
                                     "import sys; print('event'); print('diagnostic', file=sys.stderr)"],
                                    self.root, 3, on_stdout=chunks.append)
         self.assertEqual(code, 0)
-        self.assertEqual(b"".join(chunks), b"event\n")
-        self.assertEqual(output, "diagnostic\n")
+        self.assertEqual(b"".join(chunks).replace(b"\r\n", b"\n"), b"event\n")
+        self.assertEqual(output.replace("\r\n", "\n"), "diagnostic\n")
 
     def test_output_limit_counts_streamed_stdout_as_well_as_stderr(self):
         with self.assertRaises(AIError) as error:
@@ -54,6 +53,7 @@ class ProcessTests(unittest.TestCase):
                         cancelled=lambda: True)
         self.assertEqual(error.exception.code, "cancelled")
 
+    @unittest.skipUnless(os.name == "posix", "Creating symlinks requires extra Windows privileges")
     def test_runner_target_must_exist_inside_project_even_through_symlinks(self):
         tool = {"entrypoint_ref": "tests"}
         outside = self.root.parent / (self.root.name + "-outside")
@@ -69,6 +69,7 @@ class ProcessTests(unittest.TestCase):
         }})
         self.assertEqual(target, self.root / "test_safe.py")
 
+    @unittest.skipUnless(os.name == "posix", "Agent probes are currently POSIX-only")
     def test_cli_probe_requires_required_flags_not_only_a_version_string(self):
         with patch("casebook.ai.probes.codex_path", return_value=sys.executable), \
              patch("casebook.ai.probes.run_command", side_effect=[(0, "codex-cli 1.0"), (0, "--json")]):
@@ -79,7 +80,8 @@ class ProcessTests(unittest.TestCase):
 
     def test_adapter_rejects_missing_invalid_and_symlinked_results(self):
         adapter = CodexAdapter()
-        for mode in ("missing", "invalid", "symlink"):
+        modes = ("missing", "invalid", "symlink") if os.name == "posix" else ("missing", "invalid")
+        for mode in modes:
             with self.subTest(mode=mode), TemporaryDirectory(dir=self.root) as folder:
                 directory = Path(folder)
 

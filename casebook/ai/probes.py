@@ -2,17 +2,128 @@
 
 import os
 from pathlib import Path
+import queue
 import selectors
 import shutil
 import signal
 import subprocess
+import threading
 import time
 
 from .contracts import AIError, ProbeResult
 
 
+def _terminate_command(process):
+    """Stop a command and its child processes after cancellation or a bound failure."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _run_command_windows(argv, cwd, timeout, limit, *, stdin, env, cancelled, on_stdout, pass_fds):
+    """Run a bounded command on Windows, where selectors cannot watch pipe handles."""
+    if pass_fds:
+        raise ValueError("pass_fds is not supported on Windows.")
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(
+        argv,
+        cwd=cwd,
+        stdin=stdin or subprocess.DEVNULL,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE if on_stdout is not None else subprocess.STDOUT,
+        start_new_session=True,
+    ) as process:
+        chunks = queue.Queue()
+        readers = []
+
+        def read_stream(stream, name):
+            """Feed chunks to the main loop; pipe reads are blocking on Windows."""
+            try:
+                while True:
+                    chunk = os.read(stream.fileno(), 8192)
+                    if not chunk:
+                        break
+                    chunks.put((name, chunk))
+            except (OSError, ValueError):
+                pass
+            finally:
+                chunks.put((name, None))
+
+        streams = [("stdout", process.stdout)]
+        if on_stdout is not None:
+            streams.append(("stderr", process.stderr))
+        for name, stream in streams:
+            reader = threading.Thread(
+                target=read_stream, args=(stream, name), daemon=True)
+            reader.start()
+            readers.append(reader)
+
+        output = bytearray()
+        received = 0
+        pending = len(streams)
+        try:
+            while pending:
+                if cancelled():
+                    raise AIError("cancelled", "The command was cancelled.")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise AIError("timeout", "The local command timed out.")
+                try:
+                    name, chunk = chunks.get(timeout=min(remaining, .2))
+                except queue.Empty:
+                    continue
+                if chunk is None:
+                    pending -= 1
+                    continue
+                received += len(chunk)
+                if received > limit:
+                    raise AIError(
+                        "output_limit", "The local command exceeded the output limit.")
+                if name == "stdout" and on_stdout is not None:
+                    on_stdout(chunk)
+                else:
+                    output.extend(chunk)
+            while process.poll() is None:
+                if cancelled():
+                    raise AIError("cancelled", "The command was cancelled.")
+                if time.monotonic() >= deadline:
+                    raise AIError("timeout", "The local command timed out.")
+                time.sleep(.05)
+            return process.returncode, output.decode("utf-8", errors="replace")
+        except BaseException:
+            _terminate_command(process)
+            raise
+        finally:
+            for reader in readers:
+                reader.join(timeout=2)
+
+
 def run_command(argv, cwd, timeout, limit=128 * 1024, *, stdin=None, env=None, cancelled=lambda: False, on_stdout=None, pass_fds=()):
     """Run an argument vector with bounded output, a deadline, and process-group cancellation."""
+    if os.name == "nt":
+        return _run_command_windows(
+            argv, cwd, timeout, limit, stdin=stdin, env=env, cancelled=cancelled,
+            on_stdout=on_stdout, pass_fds=pass_fds,
+        )
     deadline = time.monotonic() + timeout
     with subprocess.Popen(argv, cwd=cwd, stdin=stdin or subprocess.DEVNULL, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE if on_stdout else subprocess.STDOUT, start_new_session=True,
@@ -56,10 +167,7 @@ def run_command(argv, cwd, timeout, limit=128 * 1024, *, stdin=None, env=None, c
             code = process.returncode
             return code, output.decode("utf-8", errors="replace")
         except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            _terminate_command(process)
             raise
 
 
