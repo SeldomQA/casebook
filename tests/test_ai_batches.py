@@ -16,6 +16,7 @@ from casebook.ai.batch_agent import AgentBatch
 from casebook.ai.case_execution import CaseExecution, digest
 from casebook.ai.config import SettingsStore
 from casebook.ai.contracts import AIError
+from casebook.ai.fileio import wait_for_text
 from casebook.app import create_app
 from test_core import write_cases
 
@@ -29,7 +30,10 @@ def call_batch(directory, arguments):
     while time.monotonic() < deadline:
         reply = directory / "batch-reply.json"
         if reply.exists():
-            response = json.loads(reply.read_text(encoding="utf-8"))
+            try:
+                response = json.loads(wait_for_text(reply))
+            except (FileNotFoundError, PermissionError):
+                continue
             if response["id"] == request_id:
                 return response
         time.sleep(.01)

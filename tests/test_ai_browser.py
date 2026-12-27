@@ -21,23 +21,25 @@ class BrowserTests(unittest.TestCase):
     def test_browser_override_is_local_and_clear_restores_auto_detection(self):
         shared = self.store.update(self.store.public()['revision'], {'agents': {'codex': {'adapter': 'codex'}}})
         original = self.store.path('ai.yaml').read_bytes()
-        configured = self.store.update(shared['revision'], {'browser': {'executable': '/custom/ego-browser'}})
-        self.assertEqual(configured['browser']['executable'], '/custom/ego-browser')
+        executable = str(self.root / 'ego-browser')
+        configured = self.store.update(shared['revision'], {'browser': {'executable': executable}})
+        self.assertEqual(configured['browser']['executable'], executable)
         self.assertEqual(self.store.path('ai.yaml').read_bytes(), original)
-        self.assertIn('/custom/ego-browser', self.store.path('ai-local.yaml').read_text())
-        with patch('casebook.ai.browser_bridge.which', return_value='/custom/ego-browser') as which:
-            self.assertEqual(ego_path(self.store.read()[1]), '/custom/ego-browser')
-            which.assert_called_once_with('/custom/ego-browser')
+        self.assertIn(executable, self.store.path('ai-local.yaml').read_text())
+        with patch('casebook.ai.browser_bridge.which', return_value=executable) as which:
+            self.assertEqual(ego_path(self.store.read()[1]), executable)
+            which.assert_called_once_with(executable)
         cleared = self.store.update(configured['revision'], {'browser': {'executable': None}})
         self.assertEqual(cleared['browser'], {})
         self.assertEqual(self.store.path('ai.yaml').read_bytes(), original)
 
     def test_invalid_path_and_stale_revision_do_not_write_local_settings(self):
         revision = self.store.public()['revision']
+        executable = str(self.root / 'ego-browser')
         with self.assertRaises(AIError):
             self.store.update(revision, {'browser': {'executable': 'relative/ego-browser'}})
         self.assertFalse(self.store.path('ai-local.yaml').exists())
-        self.store.update(revision, {'browser': {'executable': '/custom/ego-browser'}})
+        self.store.update(revision, {'browser': {'executable': executable}})
         with self.assertRaises(AIError) as error:
             self.store.update(revision, {'browser': {'executable': None}})
         self.assertEqual(error.exception.code, 'config_conflict')
@@ -71,10 +73,11 @@ class BrowserTests(unittest.TestCase):
         client = app.test_client()
         config = client.get('/api/ai/settings').json
         headers = {'Origin': 'http://localhost', 'X-Casebook-AI-Token': config['token']}
+        executable = str(self.root / 'ego-browser')
         with patch('casebook.ai.api.probe_browser', return_value=ProbeResult('available', 'connected', 'fixture ego')), \
-             patch('casebook.ai.api.ego_path', return_value='/custom/ego-browser'):
+             patch('casebook.ai.api.ego_path', return_value=executable):
             response = client.put('/api/ai/settings', json={
-                'revision': config['revision'], 'changes': {'browser': {'executable': '/custom/ego-browser'}},
+                'revision': config['revision'], 'changes': {'browser': {'executable': executable}},
             }, headers=headers)
             self.assertEqual(response.status_code, 200, response.json)
             for _ in range(50):
@@ -83,6 +86,6 @@ class BrowserTests(unittest.TestCase):
                     break
                 time.sleep(.01)
             self.assertEqual(connection.json['state'], 'available')
-            self.assertEqual(connection.json['executable'], '/custom/ego-browser')
+            self.assertEqual(connection.json['executable'], executable)
             self.assertEqual(connection.json['version'], 'fixture ego')
         self.assertEqual(client.post('/api/ai/browser/connection', json={}).status_code, 403)

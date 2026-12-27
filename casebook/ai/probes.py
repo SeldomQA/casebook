@@ -201,6 +201,21 @@ def qoder_path(override=None, *, cn=False):
         executable = Path.home() / ".local" / "bin" / name
         if executable.is_file() and os.access(executable, os.X_OK):
             return str(executable)
+    if os.name == "nt":
+        home = Path.home()
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        roaming = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+        data = home / (".qoder-cn" if cn else ".qoder")
+        folders = (local / "qodercli", local / "qodercn", local / "qoderclicn",
+                   data / "bin", roaming / "npm", local / "pnpm", local / "Yarn" / "bin")
+        for name in names:
+            folders += (data / "bin" / name, local / "qodercli" / name)
+        for folder in folders:
+            for name in names:
+                for suffix in (".exe", ".cmd", ".bat"):
+                    executable = folder / (name + suffix)
+                    if executable.is_file() and os.access(executable, os.X_OK):
+                        return str(executable)
     return None
 
 

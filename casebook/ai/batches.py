@@ -8,10 +8,11 @@ import tempfile
 from threading import RLock, Thread
 import time
 
-from .config import fcntl
 from .contracts import AIError, mapping
 from .case_execution import digest
 from .batch_agent import AgentBatch
+from .fileio import replace_file
+from .locking import FileLock
 
 
 class CaseBatches:
@@ -41,7 +42,7 @@ class CaseBatches:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as file:
                 json.dump(batch, file, ensure_ascii=False)
-            os.replace(name, path)
+            replace_file(name, path)
         finally:
             if os.path.exists(name):
                 os.unlink(name)
@@ -89,9 +90,6 @@ class CaseBatches:
         if not isinstance(replace_pending, bool):
             raise AIError("invalid_request",
                           "replace_pending must be a boolean.")
-        if fcntl is None:
-            raise AIError("unsupported_platform",
-                          "Batch execution requires a POSIX host.", 501)
         if not isinstance(request_key, str) or not 1 <= len(request_key) <= 128:
             raise AIError("invalid_request", "An idempotency key is required.")
         batch_id = hashlib.sha256(request_key.encode()).hexdigest()[:32]
@@ -106,13 +104,12 @@ class CaseBatches:
                 return self.get(batch_id)
             lock = self.settings.path("ai-diagnostics.lock")
             lock.parent.mkdir(exist_ok=True)
-            lease = lock.open("a")
             try:
-                try:
-                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise AIError(
-                        "case_busy", "Another AI execution is running.", 409) from None
+                lease = FileLock.acquire(lock)
+            except BlockingIOError:
+                raise AIError(
+                    "case_busy", "Another AI execution is running.", 409) from None
+            try:
                 preview = self.preview(payload)
                 if inputs != preview["inputs"]:
                     raise AIError(
@@ -170,12 +167,12 @@ class CaseBatches:
         with self.guard:
             batch = self.read(batch_id)
             if batch["state"] == "running":
-                with self.settings.path("ai-diagnostics.lock").open("a") as lease:
-                    try:
-                        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        pass
-                    else:
+                try:
+                    lease = FileLock.acquire(self.settings.path("ai-diagnostics.lock"))
+                except BlockingIOError:
+                    pass
+                else:
+                    with lease:
                         batch["state"] = "interrupted"
                         for item in batch["items"]:
                             if item["state"] in ("queued", "running"):

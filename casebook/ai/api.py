@@ -4,10 +4,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import datetime, timezone
 import json
+import os
 import re
 import hmac
 import secrets
 import shlex
+import subprocess
 from threading import Lock
 import time
 from urllib.parse import urlsplit
@@ -23,6 +25,7 @@ from .case_execution import CaseExecution
 from .batches import CaseBatches
 from .browser_bridge import probe_browser, ego_path
 from .http_tools import http_operation, loopback
+from .qoder import QoderLoginManager
 
 
 def probe_tool(root, tool, shared, local, mode):
@@ -47,6 +50,7 @@ def create_blueprint(root, cases, runs, broker):
     """Bind local AI configuration, capability checks, and execution routes to one project."""
     api = Blueprint("ai_settings", __name__)
     store = SettingsStore(root)
+    qoder_login = QoderLoginManager(store)
     diagnostics = Diagnostics(store, http_operation)
     case_execution = CaseExecution(store, cases, runs, diagnostics, http_operation)
     batches = CaseBatches(case_execution)
@@ -184,10 +188,20 @@ def create_blueprint(root, cases, runs, broker):
             adapter = shared["agents"][key]["adapter"]
             executable = agent_path(adapter, local.get("agents", {}).get(key, {}).get("executable"))
             if executable:
-                result["command"] = shlex.quote(executable)
-                if adapter == "qoder" and executable.split("/")[-1] in ("qoderclicn", "qodercn"):
+                result["command"] = (
+                    "& " + subprocess.list2cmdline([executable])
+                    if os.name == "nt" else shlex.quote(executable)
+                )
+                if adapter == "qoder" and os.path.basename(executable).lower() in ("qoderclicn", "qodercn"):
                     result["variant"] = "qoder-cn"
         return jsonify(result)
+
+    @api.route("/api/agents/<key>/login", methods=["GET", "POST"])
+    def agent_login(key):
+        """Start a Qoder browser login or report its current authorization state."""
+        if request.method == "POST":
+            return jsonify(qoder_login.start(key)), 202
+        return jsonify(qoder_login.status(key))
 
     def describe(group):
         """Combine configured entries with fresh probes and revision-matched diagnostic evidence."""

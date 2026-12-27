@@ -3,8 +3,13 @@
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
+import time
+from urllib.parse import urlsplit
 
 from .events import CodexEvents, classify_failure
 from .contracts import AIError, ProbeResult
@@ -16,6 +21,184 @@ from .probes import qoder_path, run_command
 REQUIRED_FLAGS = ("--print", "--output-format", "--tools", "--strict-mcp-config",
                   "--mcp-config", "--setting-sources", "--settings",
                   "--permission-mode", "--no-session-persistence")
+
+
+def _login_url(text):
+    """Extract a safe Qoder device-authorization URL from CLI output."""
+    match = re.search(r"https://[^\s<>\"']+", text)
+    if not match:
+        return None
+    candidate = match.group(0).rstrip(".,);")
+    try:
+        host = (urlsplit(candidate).hostname or "").lower()
+    except ValueError:
+        return None
+    if not any(host == domain or host.endswith("." + domain)
+               for domain in ("qoder.com", "qoder.com.cn", "qoder.cn")):
+        return None
+    return candidate
+
+
+class _QoderLoginSession:
+    """Hold one Qoder device-login process until its URL appears or it exits."""
+
+    def __init__(self, executable, timeout):
+        self.executable = executable
+        self._condition = threading.Condition()
+        self._state = "starting"
+        self._url = None
+        self._process = None
+        self._timer = None
+        environment = os.environ.copy()
+        environment["NO_BROWSER"] = "1"
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        try:
+            self._process = subprocess.Popen(
+                [executable, "login"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, env=environment, creationflags=creationflags,
+            )
+        except OSError:
+            self._state = "failed"
+            return
+        self._timer = threading.Timer(timeout, self._expire)
+        self._timer.daemon = True
+        self._timer.start()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        """Keep the CLI pipe drained, publish its URL, and record its exit state."""
+        process = self._process
+        try:
+            for raw in iter(process.stdout.readline, b""):
+                if self._url is None:
+                    found = _login_url(raw.decode("utf-8", errors="replace"))
+                    if found:
+                        with self._condition:
+                            if self._state == "starting":
+                                self._url = found
+                                self._state = "waiting"
+                                self._condition.notify_all()
+            code = process.wait()
+            with self._condition:
+                if self._state in ("starting", "waiting"):
+                    self._state = "completed" if code == 0 else "failed"
+                self._condition.notify_all()
+        except (OSError, ValueError):
+            with self._condition:
+                if self._state in ("starting", "waiting"):
+                    self._state = "failed"
+                self._condition.notify_all()
+        finally:
+            if self._timer is not None:
+                self._timer.cancel()
+            try:
+                process.stdout.close()
+            except (AttributeError, OSError):
+                pass
+
+    def _expire(self):
+        """Cancel an abandoned login prompt after its bounded lifetime."""
+        with self._condition:
+            if self._state not in ("starting", "waiting"):
+                return
+            self._state = "failed"
+            self._condition.notify_all()
+        self._terminate()
+
+    def _terminate(self):
+        """Stop the local login process after cancellation or timeout."""
+        process = self._process
+        if process is None or process.poll() is not None:
+            return
+        try:
+            process.terminate()
+            process.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                process.kill()
+                process.wait(timeout=1)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
+    def close(self):
+        """Release a live login process and timer."""
+        if self._timer is not None:
+            self._timer.cancel()
+        with self._condition:
+            if self._state in ("starting", "waiting"):
+                self._state = "failed"
+                self._condition.notify_all()
+        self._terminate()
+
+    def snapshot(self):
+        """Return only the lifecycle state and the authorization URL while needed."""
+        with self._condition:
+            result = {"state": self._state}
+            if self._state == "waiting" and self._url:
+                result["url"] = self._url
+            return result
+
+    def wait_for_url(self, timeout=20):
+        """Wait for the initial CLI output without blocking settings requests."""
+        deadline = time.monotonic() + timeout
+        timed_out = False
+        with self._condition:
+            while self._state == "starting":
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    self._state = "failed"
+                    timed_out = True
+                    self._condition.notify_all()
+                    break
+                self._condition.wait(remaining)
+            result = {"state": self._state}
+            if self._state == "waiting" and self._url:
+                result["url"] = self._url
+        if timed_out:
+            self._terminate()
+        return result
+
+
+class QoderLoginManager:
+    """Retain Qoder browser-login sessions keyed by configured Agent ID."""
+
+    def __init__(self, settings, timeout=300):
+        self.settings = settings
+        self.timeout = timeout
+        self._guard = threading.Lock()
+        self._sessions = {}
+
+    def start(self, key):
+        """Start a fresh device login or reuse the active authorization session."""
+        shared, local, _, _ = self.settings.read()
+        entry = shared.get("agents", {}).get(key)
+        if entry is None:
+            raise AIError("entry_missing", "The configured Agent does not exist.", 404)
+        adapter = entry.get("adapter")
+        if adapter not in ("qoder", "qoder-cn"):
+            raise AIError("login_unsupported",
+                          "This Agent does not support browser authorization.", 400)
+        if not entry.get("enabled", True):
+            raise AIError("entry_disabled", "Enable the Agent before authorizing.", 409)
+        executable = qoder_path(local.get("agents", {}).get(key, {}).get("executable"),
+                                cn=adapter == "qoder-cn")
+        if not executable or not Path(executable).is_file():
+            raise AIError("executable_missing", "The Qoder CLI executable was not found.", 409)
+        with self._guard:
+            current = self._sessions.get(key)
+            if not (current is not None and current.executable == executable
+                    and current.snapshot()["state"] in ("starting", "waiting")):
+                if current is not None:
+                    current.close()
+                current = _QoderLoginSession(executable, self.timeout)
+                self._sessions[key] = current
+        return current.wait_for_url()
+
+    def status(self, key):
+        """Report the active or most recently finished login for one Agent."""
+        with self._guard:
+            current = self._sessions.get(key)
+        return current.snapshot() if current is not None else {"state": "idle"}
 
 
 class QoderEvents(CodexEvents):
@@ -88,17 +271,17 @@ class QoderAdapter:
         """Check installation and required flags without starting a model session."""
         if not entry.get("enabled", True):
             return ProbeResult("disabled", "disabled")
-        if os.name != "posix":
-            return ProbeResult("unknown", "unsupported_platform")
         executable = qoder_path(local.get("executable"), cn=self.cn)
         if not executable or not Path(executable).is_file():
             return ProbeResult("unavailable", "executable_missing")
         try:
-            code, output = run_command([executable, "--version"], root, 3)
+            # The native Windows CLI can take several seconds to start.
+            probe_timeout = 15 if os.name == "nt" else 3
+            code, output = run_command([executable, "--version"], root, probe_timeout)
             version = output.strip()
             if code or not version or len(version) > 128:
                 return ProbeResult("unavailable", "unexpected_executable")
-            code, help_text = run_command([executable, "--help"], root, 3)
+            code, help_text = run_command([executable, "--help"], root, probe_timeout)
             if code or any(flag not in help_text for flag in REQUIRED_FLAGS):
                 return ProbeResult("unavailable", "unsupported_cli", version)
             return ProbeResult("available", "installation_checked", version)
@@ -148,8 +331,10 @@ class QoderAdapter:
                 "--setting-sources", "", "--settings", json.dumps({"disableAllHooks": True, "mcp": {"lazyLoad": False}}),
                 "--strict-mcp-config", "--mcp-config", str(config),
                 "--permission-mode", "dont_ask", "--no-session-persistence"]
-        keys = ("HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY",
-                "ALL_PROXY", "NO_PROXY", "QODER_PERSONAL_ACCESS_TOKEN")
+        keys = ("HOME", "USER", "USERNAME", "USERPROFILE", "PATH", "PATHEXT", "TMPDIR", "TEMP", "TMP",
+                "SYSTEMROOT", "WINDIR", "COMSPEC", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+                "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
+                "QODER_CONFIG_DIR", "QODER_CLI_HOME", "QODER_PERSONAL_ACCESS_TOKEN")
         env = {key: os.environ[key] for key in keys if key in os.environ}
         env.update(environment)
         events = QoderEvents(emit, 128 * 1024 if batch else 16384)

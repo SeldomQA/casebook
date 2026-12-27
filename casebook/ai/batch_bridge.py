@@ -1,11 +1,11 @@
 """MCP transport for a single Agent session working across selected cases."""
 
 import json
-import os
 import time
 import uuid
 
 from .case_execution import SCHEMA
+from .fileio import replace_file, wait_for_text
 from .stdio_bridge import dispatch, main
 
 
@@ -38,12 +38,15 @@ def batch_dispatch(method, params, directory):
         if len(raw.encode()) > 64 * 1024:
             raise ValueError("Batch action exceeds the input limit.")
         temp.write_text(raw, encoding="utf-8")
-        os.replace(temp, path)
+        replace_file(temp, path)
         deadline = time.monotonic() + 75
         reply = directory / "batch-reply.json"
         while time.monotonic() < deadline:
             if reply.is_file() and not reply.is_symlink() and reply.stat().st_size <= 256 * 1024:
-                response = json.loads(reply.read_text(encoding="utf-8"))
+                try:
+                    response = json.loads(wait_for_text(reply))
+                except (FileNotFoundError, PermissionError):
+                    continue
                 if response.get("id") == request_id:
                     return {"isError": bool(response.get("error")), "content": [{
                         "type": "text", "text": json.dumps(response.get("error") or response["result"], ensure_ascii=False),

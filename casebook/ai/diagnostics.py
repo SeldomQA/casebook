@@ -15,8 +15,9 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from .adapters import AGENTS
-from .config import fcntl
 from .contracts import AIError, endpoint, identifier, mapping
+from .fileio import replace_file
+from .locking import FileLock
 from .probes import agent_path, run_command, runner_entry
 from .operations import RegisteredTool, registered_http, validate_inputs
 
@@ -79,9 +80,6 @@ class Diagnostics:
 
     def start(self, payload, request_key, bridge_url):
         """Validate an idempotent readiness request and reserve the project execution lease."""
-        if fcntl is None:
-            raise AIError("unsupported_platform",
-                          "Diagnostics require a POSIX host.", 501)
         mapping(payload, "Diagnostic request", ("agent_id", "tool_id",
                 "revision", "operation_id", "environment_ref", "inputs", "template"))
         agent_id = identifier(payload.get("agent_id"), "Agent ID")
@@ -138,7 +136,7 @@ class Diagnostics:
                 "expected_tests", [])
             action = RegisteredTool("run", None, "local_test", {},
                                     lambda _params, directory, stop: self.run_tests(
-                                        python, target, directory, stop, expected, lease.fileno()))
+                                        python, target, directory, stop, expected, lease.child_fileno()))
         validate_inputs(action.parameters, inputs)
 
         digest = hashlib.sha256(json.dumps(
@@ -151,16 +149,15 @@ class Diagnostics:
         if previous:
             return self._existing(previous, digest)
 
-        lease = lock_path.open("a")
+        lease = None
         try:
             try:
-                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lease = FileLock.acquire(lock_path)
             except BlockingIOError:
                 with self.database() as db:
                     previous = db.execute("SELECT id, request_hash FROM diagnostics WHERE request_key = ?",
                                           (request_key,)).fetchone()
                 if previous:
-                    lease.close()
                     return self._existing(previous, digest)
                 raise AIError("diagnostic_busy",
                               "Another diagnostic is running.", 409) from None
@@ -216,7 +213,8 @@ class Diagnostics:
                 raise
             return job_id
         except BaseException:
-            lease.close()
+            if lease is not None:
+                lease.close()
             raise
 
     @staticmethod
@@ -262,7 +260,7 @@ class Diagnostics:
                     temp = directory / "mcp-reply.tmp"
                     with temp.open("x", encoding="utf-8") as handle:
                         json.dump(value, handle)
-                    os.replace(temp, directory / "mcp-reply.json")
+                    replace_file(temp, directory / "mcp-reply.json")
                     return
 
             bridge_worker = Thread(target=serve_mcp_call, daemon=True)
@@ -280,7 +278,7 @@ class Diagnostics:
             try:
                 candidate = session["adapter"].execute(
                     executable, directory, prompt, RESULT_SCHEMA, environment,
-                    session["stop"].is_set, emit, run=run_command, lease_fd=lease.fileno(),
+                    session["stop"].is_set, emit, run=run_command, lease_fd=lease.child_fileno(),
                 )
             finally:
                 bridge_done.set()
@@ -385,13 +383,11 @@ class Diagnostics:
 
     def mark_interrupted(self, job_id):
         """Mark an active record interrupted only after confirming its lease is unowned."""
-        if fcntl is None:
+        try:
+            lease = FileLock.acquire(self.settings.path("ai-diagnostics.lock"))
+        except BlockingIOError:
             return
-        with self.settings.path("ai-diagnostics.lock").open("a") as lease:
-            try:
-                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return
+        with lease:
             with self.database() as db:
                 self._transition(db, job_id, "interrupted", "owner_lost")
 
@@ -443,14 +439,14 @@ class Diagnostics:
 
     def acknowledge_interruption(self, job_id):
         """Release an interrupted diagnostic after a local operator checks its processes."""
-        if fcntl is None or not self.settings.path("executions.sqlite3").exists():
+        if not self.settings.path("executions.sqlite3").exists():
             raise AIError("diagnostic_missing", "Diagnostic not found.", 404)
-        with self.settings.path("ai-diagnostics.lock").open("a") as lease:
-            try:
-                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise AIError(
-                    "diagnostic_busy", "An active diagnostic still owns the lock.", 409) from None
+        try:
+            lease = FileLock.acquire(self.settings.path("ai-diagnostics.lock"))
+        except BlockingIOError:
+            raise AIError(
+                "diagnostic_busy", "An active diagnostic still owns the lock.", 409) from None
+        with lease:
             with self.database() as db:
                 db.execute("BEGIN IMMEDIATE")
                 if not self._transition(db, job_id, "cancelled", "interruption_acknowledged",
@@ -471,7 +467,7 @@ class Diagnostics:
         code, _ = run_command([str(python), "-m", "pytest", "-p", "casebook.ai.pytest_plugin",
                                "-o", "xfail_strict=true", str(target), "--junitxml", str(report)],
                               self.settings.root, 45, env=env, cancelled=stop.is_set,
-                              pass_fds=(lease_fd,) if lease_fd is not None else ())
+                              pass_fds=(lease_fd,) if lease_fd is not None and os.name != "nt" else ())
         if not report.is_file() or report.is_symlink() or report.stat().st_size > 2 * 1024 * 1024:
             raise AIError("invalid_report",
                           "The runner report is missing or invalid.")

@@ -11,6 +11,7 @@ from .adapters import AGENTS
 from .browser_bridge import BrowserSession, ego_path, run_ego
 from .case_execution import digest, validate_candidate
 from .contracts import AIError, mapping
+from .fileio import replace_file, wait_for_text
 
 
 FINAL_SCHEMA = {"type": "object", "properties": {"submitted": {
@@ -261,7 +262,7 @@ class AgentBatch:
             try:
                 if path.stat().st_size > 64 * 1024:
                     raise ValueError("Batch request exceeds the size limit.")
-                message = json.loads(path.read_text(encoding="utf-8"))
+                message = json.loads(wait_for_text(path))
                 path.unlink()
                 response = {"id": message["id"]}
                 count += 1
@@ -275,7 +276,9 @@ class AgentBatch:
                 temp = self.directory / "batch-reply.tmp"
                 temp.write_text(json.dumps(
                     response, ensure_ascii=False), encoding="utf-8")
-                os.replace(temp, self.directory / "batch-reply.json")
+                replace_file(temp, self.directory / "batch-reply.json")
+            except (FileNotFoundError, PermissionError):
+                continue
             except (ValueError, KeyError, OSError):
                 self.stop.set()
                 return
@@ -325,7 +328,7 @@ class AgentBatch:
             adapter = next(iter(self.tasks.values()))["task"].get("agent_adapter", "codex")
             result = AGENTS[adapter].execute(executable, self.directory, prompt, FINAL_SCHEMA,
                                             environment, cancelled, lambda _event: None,
-                                            lease_fd=lease.fileno(), batch=True)
+                                            lease_fd=lease.child_fileno(), batch=True)
             expected = {key for key, entry in self.tasks.items()
                         if "scope" in entry}
             if not isinstance(result, dict) or not isinstance(result.get("submitted"), list):

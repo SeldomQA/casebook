@@ -12,11 +12,8 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from .contracts import AIError, endpoint, identifier, mapping, project_relative, string, validate_shared
-
-try:
-    import fcntl
-except ImportError:
-    fcntl = None
+from .fileio import replace_file
+from .locking import FileLock
 
 
 class SettingsStore:
@@ -133,18 +130,17 @@ class SettingsStore:
     @contextmanager
     def lock(self):
         """Hold a nonblocking process lock for the complete settings read-modify-write cycle."""
-        if fcntl is None:
-            raise AIError("unsupported_platform",
-                          "Local AI settings writes require a POSIX host.", 501)
         path = self.path("ai-settings.lock")
         self.directory.mkdir(exist_ok=True)
-        with path.open("a") as handle:
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise AIError(
-                    "config_conflict", "Another settings change is in progress.", 409) from None
+        try:
+            lease = FileLock.acquire(path)
+        except BlockingIOError:
+            raise AIError(
+                "config_conflict", "Another settings change is in progress.", 409) from None
+        try:
             yield
+        finally:
+            lease.close()
 
     def update(self, revision, changes):
         """Apply a validated patch only when its revision matches the current configuration."""
@@ -234,6 +230,6 @@ class SettingsStore:
                 handle.write(content)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temp, path)
+            replace_file(temp, path)
         finally:
             temp.unlink(missing_ok=True)

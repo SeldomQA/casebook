@@ -3,16 +3,55 @@
 import json
 import os
 from pathlib import Path
+import queue
 import sys
 from tempfile import TemporaryDirectory
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 from casebook.ai.adapters import AGENTS, CodexAdapter
 from casebook.ai.case_execution import CaseExecution
+from casebook.ai.config import SettingsStore
 from casebook.ai.contracts import AIError, validate_shared
 from casebook.ai.probes import agent_path, qoder_path
-from casebook.ai.qoder import QoderAdapter, QoderEvents, REQUIRED_FLAGS
+from casebook.ai.qoder import QoderAdapter, QoderEvents, QoderLoginManager, REQUIRED_FLAGS, _login_url
+
+
+class _FakeOutput:
+    def __init__(self):
+        self.lines = queue.Queue()
+
+    def readline(self):
+        return self.lines.get()
+
+    def close(self):
+        pass
+
+
+class _FakeProcess:
+    def __init__(self, output, code=0, running=False):
+        self.stdout = output
+        self._code = code
+        self._done = threading.Event()
+        if not running:
+            self._done.set()
+
+    def wait(self, timeout=None):
+        self._done.wait(timeout)
+        return self._code
+
+    def poll(self):
+        return self._code if self._done.is_set() else None
+
+    def terminate(self):
+        self._code = -15
+        self._done.set()
+        self.stdout.lines.put(b"")
+
+    def kill(self):
+        self.terminate()
 
 
 class QoderTests(unittest.TestCase):
@@ -52,6 +91,32 @@ class QoderTests(unittest.TestCase):
                 patch("casebook.ai.probes.shutil.which", return_value=None), \
                 patch("casebook.ai.probes.Path.home", return_value=self.root):
             self.assertEqual(qoder_path(), str(binary))
+
+    @unittest.skipUnless(os.name == "nt", "Windows native CLI install layout")
+    def test_windows_native_cli_fallback_does_not_depend_on_refreshed_path(self):
+        local = self.root / "AppData/Local"
+        roaming = self.root / "AppData/Roaming"
+        binary = local / "qodercli/qodercli.exe"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"")
+        environment = {"LOCALAPPDATA": str(local), "APPDATA": str(roaming)}
+        with patch.dict(os.environ, environment, clear=True), \
+                patch("casebook.ai.probes.shutil.which", return_value=None), \
+                patch("casebook.ai.probes.Path.home", return_value=self.root):
+            self.assertEqual(qoder_path(), str(binary))
+        cn_binary = self.root / ".qoder-cn/bin/qoderclicn/qoderclicn.exe"
+        cn_binary.parent.mkdir(parents=True)
+        cn_binary.write_bytes(b"")
+        with patch.dict(os.environ, environment, clear=True), \
+                patch("casebook.ai.probes.shutil.which", return_value=None), \
+                patch("casebook.ai.probes.Path.home", return_value=self.root):
+            self.assertEqual(qoder_path(cn=True), str(cn_binary))
+
+    def test_browser_login_url_is_limited_to_qoder(self):
+        url = "https://qoder.com/device/selectAccounts?challenge=fixture"
+        self.assertEqual(_login_url("Please open:\n  " + url + "\n"), url)
+        self.assertIsNone(_login_url("https://qoder.com.example/device"))
+        self.assertIsNone(_login_url("http://qoder.com/device"))
 
     def test_cn_preset_does_not_fall_back_to_global_cli(self):
         with patch.dict(os.environ, {"QODER_BIN": "/global/qoder"}, clear=True), \
@@ -101,6 +166,76 @@ class QoderTests(unittest.TestCase):
             kwargs["on_stdout"](self.stream({"ok": True}))
             return 0, ""
         self.assertEqual(self.execute(run, tool_free=True), {"ok": True})
+
+    def test_execute_preserves_windows_runtime_environment(self):
+        values = {
+            "USERPROFILE": r"C:\Users\tester",
+            "APPDATA": r"C:\Users\tester\AppData\Roaming",
+            "LOCALAPPDATA": r"C:\Users\tester\AppData\Local",
+            "SYSTEMROOT": r"C:\Windows",
+            "PATHEXT": ".EXE;.CMD",
+            "QODER_CONFIG_DIR": r"C:\Users\tester\.qoder",
+            "QODER_PERSONAL_ACCESS_TOKEN": "fixture-token",
+        }
+
+        def run(argv, directory, timeout, **kwargs):
+            for key, value in values.items():
+                self.assertEqual(kwargs["env"][key], value)
+            kwargs["on_stdout"](self.stream({"ok": True}) + b"\n")
+            return 0, ""
+
+        with patch.dict(os.environ, values, clear=True):
+            self.assertEqual(self.execute(run, tool_free=True), {"ok": True})
+
+    def test_browser_login_reuses_the_waiting_link_and_reports_completion(self):
+        binary = self.root / "qodercli.exe"
+        binary.write_bytes(b"")
+        store = SettingsStore(self.root)
+        store.update(store.public()["revision"], {
+            "agents": {"qoder-local": {"adapter": "qoder", "enabled": True}},
+        })
+        output = _FakeOutput()
+        process = _FakeProcess(output, running=True)
+        manager = QoderLoginManager(store)
+        url = "https://qoder.com/device/selectAccounts?challenge=fixture"
+        result = {}
+        with patch("casebook.ai.qoder.qoder_path", return_value=str(binary)), \
+                patch("casebook.ai.qoder.subprocess.Popen", return_value=process) as popen:
+            starter = threading.Thread(target=lambda: result.update(manager.start("qoder-local")))
+            starter.start()
+            output.lines.put(("Please open:\n  " + url + "\n").encode())
+            starter.join(3)
+            self.assertFalse(starter.is_alive())
+            self.assertEqual(result, {"state": "waiting", "url": url})
+            self.assertEqual(manager.status("qoder-local"), {"state": "waiting", "url": url})
+            self.assertEqual(manager.start("qoder-local"), {"state": "waiting", "url": url})
+            self.assertEqual(popen.call_count, 1)
+            output.lines.put(b"Login successful!\n")
+            output.lines.put(b"")
+            process._done.set()
+            deadline = time.monotonic() + 2
+            while manager.status("qoder-local")["state"] == "waiting" and time.monotonic() < deadline:
+                time.sleep(.01)
+            self.assertEqual(manager.status("qoder-local"), {"state": "completed"})
+        self.assertEqual(popen.call_args.args[0], [str(binary), "login"])
+        self.assertEqual(popen.call_args.kwargs["env"]["NO_BROWSER"], "1")
+
+    def test_browser_login_failure_does_not_return_cli_output(self):
+        binary = self.root / "qodercli.exe"
+        binary.write_bytes(b"")
+        store = SettingsStore(self.root)
+        store.update(store.public()["revision"], {
+            "agents": {"qoder-local": {"adapter": "qoder", "enabled": True}},
+        })
+        output = _FakeOutput()
+        output.lines.put(b"private diagnostic text\n")
+        output.lines.put(b"")
+        process = _FakeProcess(output, code=1)
+        manager = QoderLoginManager(store)
+        with patch("casebook.ai.qoder.qoder_path", return_value=str(binary)), \
+                patch("casebook.ai.qoder.subprocess.Popen", return_value=process):
+            result = manager.start("qoder-local")
+        self.assertEqual(result, {"state": "failed"})
 
     def test_partial_events_keep_only_metadata(self):
         emitted = []

@@ -68,6 +68,15 @@
     official: ["Official installation guide", "官方安装说明"],
     npmHint: ["If using npm, run in Terminal. Otherwise see the official guide.", "使用 npm 时可在终端执行以下命令。其他安装方式见官方说明。"],
     loginHint: ["Run in Terminal, authorize in your browser, then recheck.", "在终端运行以下命令，完成浏览器授权后返回并重新检测。"],
+    qoderLoginHint: ["Sign in to Qoder in your browser. This window will recheck automatically after authorization.",
+      "请在浏览器中登录 Qoder，授权完成后本窗口会自动重新检测。"],
+    authorizeLink: ["Open authorization link", "打开授权链接"],
+    authorizePreparing: ["Preparing authorization link…", "正在生成授权链接…"],
+    authorizeWaiting: ["Complete authorization in the browser. This panel will recheck automatically.",
+      "请在浏览器完成授权，完成后会自动重新检测。"],
+    authorizeReady: ["Authorization link is ready.", "授权链接已准备好。"],
+    authorizeFailed: ["Could not create an authorization link. Try again or run the login command in Terminal.",
+      "无法生成授权链接，请重试或在终端运行登录命令。"],
     desktopAuthHint: ["The bundled CLI cannot access your desktop session. Install the standalone CodeBuddy CLI and select its path.",
       "内置 CLI 未取得桌面授权。请安装独立的 CodeBuddy CLI，登录后指定独立 CLI 的路径。"],
     workbuddyLogin: ["Run in Terminal and follow the login prompts, then recheck.", "在终端运行以下命令，按提示登录后返回并重新检测。"],
@@ -188,14 +197,86 @@
     help.setAttribute("aria-label", title);
     add("h3", title);
     const bundled = check.code === "desktop_auth_unavailable";
+    const extraActions = [];
+    let pollTimer;
     if (action === "install" || action === "upgrade" || bundled) {
       if (bundled) add("p", tr("desktopAuthHint"));
       add("p", tr("npmHint"));
       command("npm install -g " + provider.pkg + "@latest");
     }
     if (action === "login") {
-      add("p", tr(adapter === "workbuddy" ? "workbuddyLogin" : "loginHint"));
-      command((check.command || provider.cli) + (adapter === "workbuddy" ? "" : " login"));
+      const qoder = adapter === "qoder" || adapter === "qoder-cn";
+      add("p", tr(qoder ? "qoderLoginHint" : adapter === "workbuddy" ? "workbuddyLogin" : "loginHint"));
+      if (qoder) {
+        const loginStatus = add("p", "");
+        loginStatus.setAttribute("role", "status");
+        let authorizationLink;
+        const authorize = button("authorizeLink", async () => {
+          if (authorize.disabled) return;
+          authorize.disabled = true;
+          authorizationLink?.remove();
+          loginStatus.textContent = tr("authorizePreparing");
+          let popup;
+          try { popup = window.open("about:blank", "_blank"); } catch { /* Fall back to the link below. */ }
+          try {
+            const started = await api("/api/agents/" + encodeURIComponent(id) + "/login", "POST", {});
+            if (!help.isConnected) {
+              popup?.close();
+              return;
+            }
+            if (started.state === "completed") {
+              popup?.close();
+              help.close();
+              checkAgent(id, true);
+              return;
+            }
+            if (started.state !== "waiting" || !started.url) throw new Error("authorization_unavailable");
+            if (popup) {
+              popup.opener = null;
+              popup.location.href = started.url;
+            } else {
+              authorizationLink = document.createElement("a");
+              authorizationLink.href = started.url;
+              authorizationLink.target = "_blank";
+              authorizationLink.rel = "noopener noreferrer";
+              authorizationLink.textContent = tr("authorizeLink");
+              help.insertBefore(authorizationLink, actions);
+            }
+            loginStatus.textContent = tr(popup ? "authorizeWaiting" : "authorizeReady");
+            const poll = async () => {
+              if (!help.isConnected) return;
+              try {
+                const current = await api("/api/agents/" + encodeURIComponent(id) + "/login");
+                if (!help.isConnected) return;
+                if (current.state === "completed") {
+                  help.close();
+                  checkAgent(id, true);
+                  return;
+                }
+                if (current.state === "failed" || current.state === "idle") {
+                  authorizationLink?.remove();
+                  loginStatus.textContent = tr("authorizeFailed");
+                  authorize.disabled = false;
+                  return;
+                }
+                pollTimer = window.setTimeout(poll, 1000);
+              } catch {
+                pollTimer = window.setTimeout(poll, 2000);
+              }
+            };
+            pollTimer = window.setTimeout(poll, 1000);
+          } catch {
+            popup?.close();
+            authorizationLink?.remove();
+            if (!help.isConnected) return;
+            loginStatus.textContent = tr("authorizeFailed");
+            authorize.disabled = false;
+          }
+        });
+        extraActions.push(authorize);
+      } else {
+        command((check.command || provider.cli) + (adapter === "workbuddy" ? "" : " login"));
+      }
     }
     if (action === "usage") add("p", tr(adapter + "Usage"));
     const link = add("a", tr(action === "usage" ? "usage" : "official"));
@@ -208,9 +289,12 @@
       help.close();
       edit("agents", id, entry, true);
     }));
-    actions.append(button("retry", () => { help.close(); checkAgent(id, true); }),
+    actions.append(...extraActions, button("retry", () => { help.close(); checkAgent(id, true); }),
       button("close", () => help.close()));
-    help.onclose = () => help.remove();
+    help.onclose = () => {
+      if (pollTimer) window.clearTimeout(pollTimer);
+      help.remove();
+    };
     document.body.append(help);
     help.showModal();
   }

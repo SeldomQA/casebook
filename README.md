@@ -52,7 +52,7 @@ python -m pip install -e .
 casebook --version
 ```
 
-Python 要求为 3.10 或以上。普通评审、编辑、导出和报告不需要 Agent；使用内置 AI 执行还需要可工作的 Codex CLI，以及相应的浏览器或工具。当前 AI 执行的进程锁依赖 POSIX 环境。
+Python 要求为 3.10 或以上。普通评审、编辑、导出和报告不需要 Agent；使用内置 AI 执行还需要可工作的 Agent CLI，以及相应的浏览器或工具。
 
 | 命令 | 用途 |
 | --- | --- |

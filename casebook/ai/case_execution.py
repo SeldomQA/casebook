@@ -6,13 +6,14 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from threading import Event, Thread
+from threading import Event, RLock, Thread
 import uuid
 
-from .config import fcntl
 from .adapters import AGENTS
 from .browser_bridge import browser_target, ego_path, run_ego
 from .contracts import AIError, endpoint, identifier, mapping, project_relative
+from .fileio import replace_file
+from .locking import FileLock
 from .probes import agent_path, codex_path, run_command, runner_entry
 from .operations import registered_http
 from ..runs import AI_REVIEW_MARKER, InvalidRunError, RunNotFoundError
@@ -170,6 +171,7 @@ class CaseExecution:
         self.runs = runs
         self.diagnostics = diagnostics
         self.observe = observe
+        self.guard = RLock()
 
     def case(self, run_id, file_path, case_id):
         """Resolve a case only within the selected plan and active scan scope."""
@@ -276,20 +278,21 @@ class CaseExecution:
 
     def read(self, selection, record_id=None):
         """Load the current record or a specifically requested historical execution."""
-        path = self.location(selection)
-        if path.is_symlink():
-            raise AIError(
-                "unsafe_path", "Case records cannot use symbolic links.")
-        try:
-            current = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            current = None
-        if record_id is None or (current and current["id"] == record_id):
-            return current
-        try:
-            return json.loads(self.history_path(selection, record_id).read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return None
+        with self.guard:
+            path = self.location(selection)
+            if path.is_symlink():
+                raise AIError(
+                    "unsafe_path", "Case records cannot use symbolic links.")
+            try:
+                current = json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                current = None
+            if record_id is None or (current and current["id"] == record_id):
+                return current
+            try:
+                return json.loads(self.history_path(selection, record_id).read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return None
 
     def write_record(self, path, record):
         """Atomically replace a JSON record using a temporary file in the same directory."""
@@ -298,37 +301,39 @@ class CaseExecution:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as file:
                 json.dump(record, file, ensure_ascii=False)
-            os.replace(name, path)
+            replace_file(name, path)
         finally:
             Path(name).unlink(missing_ok=True)
 
     def save(self, selection, record):
         """Archive executions without replacing the latest record when reviewing an older result."""
-        current = self.read(selection)
-        archive = self.history_path(selection, record["id"])
-        historical = archive.exists(
-        ) and current and current["id"] != record["id"]
-        if current and current["id"] != record["id"]:
-            self.write_record(self.history_path(
-                selection, current["id"]), current)
-        self.write_record(archive, record)
-        if not historical:
-            self.write_record(self.location(selection), record)
+        with self.guard:
+            current = self.read(selection)
+            archive = self.history_path(selection, record["id"])
+            historical = archive.exists(
+            ) and current and current["id"] != record["id"]
+            if current and current["id"] != record["id"]:
+                self.write_record(self.history_path(
+                    selection, current["id"]), current)
+            self.write_record(archive, record)
+            if not historical:
+                self.write_record(self.location(selection), record)
 
     def history(self, selection):
         """List historical result summaries without duplicating the current execution."""
-        current = self.read(selection)
-        folder = self.history_path(selection, "0" * 32).parent
-        records = []
-        for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-            if path.is_symlink():
-                raise AIError(
-                    "unsafe_path", "Case history cannot use symbolic links.")
-            record = json.loads(path.read_text(encoding="utf-8"))
-            if not current or record["id"] != current["id"]:
-                records.append({"id": record["id"], "state": record["state"],
-                                "status": (record.get("candidate") or {}).get("status")})
-        return records
+        with self.guard:
+            current = self.read(selection)
+            folder = self.history_path(selection, "0" * 32).parent
+            records = []
+            for path in sorted(folder.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+                if path.is_symlink():
+                    raise AIError(
+                        "unsafe_path", "Case history cannot use symbolic links.")
+                record = json.loads(path.read_text(encoding="utf-8"))
+                if not current or record["id"] != current["id"]:
+                    records.append({"id": record["id"], "state": record["state"],
+                                    "status": (record.get("candidate") or {}).get("status")})
+            return records
 
     def preview(self, selection):
         """Expose input fingerprints and execution capabilities without sending document contents."""
@@ -346,13 +351,13 @@ class CaseExecution:
     def status(self, selection):
         """Recover a running record whose owning process no longer holds the execution lease."""
         record = self.read(selection)
-        if not record or record["state"] != "running" or fcntl is None:
+        if not record or record["state"] != "running":
             return record
-        with self.settings.path("ai-diagnostics.lock").open("a") as lease:
-            try:
-                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return self.read(selection)
+        try:
+            lease = FileLock.acquire(self.settings.path("ai-diagnostics.lock"))
+        except BlockingIOError:
+            return self.read(selection)
+        with lease:
             record = self.read(selection)
             if record and record["state"] == "running":
                 record.update(state="error", code="interrupted",
@@ -362,9 +367,6 @@ class CaseExecution:
 
     def start(self, selection, inputs, *, batch_lease=None):
         """Check the preview baseline and acquire a lease before launching a scoped execution."""
-        if fcntl is None:
-            raise AIError("unsupported_platform",
-                          "Case execution requires a POSIX host.", 501)
         task, executable, tool, shared, local = self.prepare(selection)
         if inputs != digest(task) or task["baseline"]["run_status"] != "in_progress":
             raise AIError(
@@ -378,11 +380,11 @@ class CaseExecution:
         operation = self.operation(task, tool, shared, local, Event())
         lock = self.settings.path("ai-diagnostics.lock")
         lock.parent.mkdir(exist_ok=True)
-        lease = batch_lease or lock.open("a")
+        lease = batch_lease
         try:
-            if batch_lease is None:
+            if lease is None:
                 try:
-                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lease = FileLock.acquire(lock)
                 except BlockingIOError:
                     raise AIError(
                         "case_busy", "A local AI execution is already running.", 409) from None
@@ -396,7 +398,7 @@ class CaseExecution:
                 Thread(target=self.work, args=(task, record, executable,
                        operation, lease), daemon=True).start()
         except BaseException:
-            if batch_lease is None:
+            if batch_lease is None and lease is not None:
                 lease.close()
             raise
         return record
@@ -437,7 +439,7 @@ class CaseExecution:
                 evidence = operation(directory) if operation else None
                 if task["browser_url"]:
                     candidate, evidence = self.execute_browser(
-                        task, executable, directory, record["id"], lease.fileno())
+                        task, executable, directory, record["id"], lease.child_fileno())
                 else:
                     candidate = self.evaluate_case(
                         task, executable, directory, evidence)
