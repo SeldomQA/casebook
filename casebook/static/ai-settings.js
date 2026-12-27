@@ -80,6 +80,8 @@
     desktopAuthHint: ["The bundled CLI cannot access your desktop session. Install the standalone CodeBuddy CLI and select its path.",
       "内置 CLI 未取得桌面授权。请安装独立的 CodeBuddy CLI，登录后指定独立 CLI 的路径。"],
     workbuddyLogin: ["Run in Terminal and follow the login prompts, then recheck.", "在终端运行以下命令，按提示登录后返回并重新检测。"],
+    workbuddyBrowserLoginHint: ["Sign in to WorkBuddy in your browser. This window will recheck automatically after authorization.",
+      "请在浏览器中登录 WorkBuddy，授权完成后本窗口会自动重新检测。"],
     codexUsage: ["Check the signed-in account’s usage.", "查看当前账号的 Codex 用量。"],
     qoderUsage: ["Open Settings → Usage on the Qoder site.", "登录 Qoder 官网，打开 Settings → Usage。"],
     "qoder-cnUsage": ["Enter /usage in Qoder CN CLI.", "在 Qoder CN CLI 交互会话中输入 /usage 查看剩余额度。"],
@@ -206,8 +208,10 @@
     }
     if (action === "login") {
       const qoder = adapter === "qoder" || adapter === "qoder-cn";
-      add("p", tr(qoder ? "qoderLoginHint" : adapter === "workbuddy" ? "workbuddyLogin" : "loginHint"));
-      if (qoder) {
+      const browserLogin = qoder || adapter === "workbuddy" && check.code === "authentication_required";
+      add("p", tr(qoder ? "qoderLoginHint" : browserLogin ? "workbuddyBrowserLoginHint"
+        : adapter === "workbuddy" ? "workbuddyLogin" : "loginHint"));
+      if (browserLogin) {
         const loginStatus = add("p", "");
         loginStatus.setAttribute("role", "status");
         let authorizationLink;

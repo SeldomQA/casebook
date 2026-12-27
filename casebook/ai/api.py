@@ -26,6 +26,7 @@ from .batches import CaseBatches
 from .browser_bridge import probe_browser, ego_path
 from .http_tools import http_operation, loopback
 from .qoder import QoderLoginManager
+from .workbuddy import WorkBuddyLoginManager
 
 
 def probe_tool(root, tool, shared, local, mode):
@@ -51,6 +52,7 @@ def create_blueprint(root, cases, runs, broker):
     api = Blueprint("ai_settings", __name__)
     store = SettingsStore(root)
     qoder_login = QoderLoginManager(store)
+    workbuddy_login = WorkBuddyLoginManager(store)
     diagnostics = Diagnostics(store, http_operation)
     case_execution = CaseExecution(store, cases, runs, diagnostics, http_operation)
     batches = CaseBatches(case_execution)
@@ -198,10 +200,13 @@ def create_blueprint(root, cases, runs, broker):
 
     @api.route("/api/agents/<key>/login", methods=["GET", "POST"])
     def agent_login(key):
-        """Start a Qoder browser login or report its current authorization state."""
+        """Start a supported Agent's browser login or report its current authorization state."""
+        shared, _, _, _ = store.read()
+        adapter = shared.get("agents", {}).get(key, {}).get("adapter")
+        manager = workbuddy_login if adapter == "workbuddy" else qoder_login
         if request.method == "POST":
-            return jsonify(qoder_login.start(key)), 202
-        return jsonify(qoder_login.status(key))
+            return jsonify(manager.start(key)), 202
+        return jsonify(manager.status(key))
 
     def describe(group):
         """Combine configured entries with fresh probes and revision-matched diagnostic evidence."""

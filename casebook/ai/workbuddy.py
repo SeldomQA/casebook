@@ -3,13 +3,21 @@
 import json
 import os
 from pathlib import Path
+import secrets
+import socket
+import subprocess
 from tempfile import TemporaryDirectory
 import sys
+import threading
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from .contracts import AIError, ProbeResult
 from .events import CodexEvents, classify_failure
 from .operations import CapabilitySet
-from .probes import run_command, workbuddy_path
+from .probes import _terminate_command, run_command, workbuddy_command, workbuddy_path
 
 
 REQUIRED_FLAGS = ("--print", "--output-format", "--tools", "--allowedTools", "--strict-mcp-config",
@@ -57,6 +65,223 @@ def failure_code(event):
     if "authentication required" in raw or "please use /login" in raw:
         return "authentication_required"
     return classify_failure(raw) or "agent_exit"
+
+
+def _authorization_url(value):
+    """Accept only HTTPS WorkBuddy/Tencent authorization links returned by the local gateway."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = urlsplit(value)
+        host = (parsed.hostname or "").lower()
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or not any(
+            host == domain or host.endswith("." + domain)
+            for domain in ("tencent.com", "codebuddy.cn", "codebuddy.ai")):
+        return None
+    return value
+
+
+def _login_api(port, secret, path, payload=None, timeout=3):
+    """Call the loopback-only account API of a temporary WorkBuddy web server."""
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Accept": "application/json", "Authorization": "Bearer " + secret,
+               "x-codebuddy-request": "1"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request(
+        f"http://127.0.0.1:{port}{path}", data=data, headers=headers,
+        method="POST" if data is not None else "GET",
+    )
+    with urlopen(request, timeout=timeout) as response:
+        result = json.loads(response.read(256 * 1024).decode("utf-8"))
+    if isinstance(result, dict) and isinstance(result.get("data"), dict):
+        return result["data"]
+    return result if isinstance(result, dict) else {}
+
+
+def _free_loopback_port():
+    """Reserve an ephemeral loopback port for the short-lived login server."""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+class _WorkBuddyLoginSession:
+    """Own one temporary WorkBuddy web-login server and its authorization state."""
+
+    def __init__(self, executable, timeout):
+        self.executable = executable
+        self.timeout = timeout
+        self._condition = threading.Condition()
+        self._prepare_lock = threading.Lock()
+        self._state = "starting"
+        self._url = None
+        self._process = None
+        self._port = None
+        self._secret = secrets.token_urlsafe(24)
+
+    def _set(self, state, url=None):
+        with self._condition:
+            self._state = state
+            if url is not None:
+                self._url = url
+            self._condition.notify_all()
+
+    def _finish(self, state):
+        self._set(state)
+        self._stop()
+
+    def _stop(self):
+        process = self._process
+        if process is None or process.poll() is not None:
+            return
+        _terminate_command(process)
+        try:
+            process.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+
+    def _api(self, path, payload=None, timeout=3):
+        return _login_api(self._port, self._secret, path, payload, timeout)
+
+    def prepare(self):
+        """Start the temporary server, request its browser auth URL, and monitor completion."""
+        with self._prepare_lock:
+            with self._condition:
+                if self._state != "starting":
+                    return self.snapshot()
+            try:
+                self._port = _free_loopback_port()
+                environment = os.environ.copy()
+                environment.update(launch_environment(self.executable))
+                environment["CODEBUDDY_GATEWAY_PASSWORD"] = self._secret
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+                self._process = subprocess.Popen(
+                    workbuddy_command(self.executable) + [
+                        "--serve", "--host", "127.0.0.1", "--port", str(self._port), "--auth", "password",
+                    ],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    env=environment, creationflags=creationflags, start_new_session=True,
+                )
+            except OSError:
+                self._set("failed")
+                return self.snapshot()
+            deadline = time.monotonic() + min(20, self.timeout)
+            status = None
+            while time.monotonic() < deadline:
+                if self._process.poll() is not None:
+                    break
+                try:
+                    status = self._api("/api/v1/auth/account/status", timeout=2)
+                except (HTTPError, URLError, OSError, ValueError):
+                    time.sleep(.15)
+                    continue
+                break
+            if not status:
+                self._finish("failed")
+                return self.snapshot()
+            if status.get("authenticated") is True:
+                self._finish("completed")
+                return self.snapshot()
+            try:
+                started = self._api("/api/v1/auth/account/login", {"method": "internal"})
+            except (HTTPError, URLError, OSError, ValueError):
+                self._finish("failed")
+                return self.snapshot()
+            url = _authorization_url(started.get("authUrl"))
+            if started.get("success") is not True or url is None:
+                self._finish("failed")
+                return self.snapshot()
+            self._set("waiting", url)
+            threading.Thread(target=self._watch, daemon=True).start()
+            return self.snapshot()
+
+    def _watch(self):
+        """Poll the account status and stop the temporary server after login or expiry."""
+        deadline = time.monotonic() + self.timeout
+        while time.monotonic() < deadline:
+            time.sleep(1)
+            with self._condition:
+                if self._state != "waiting":
+                    return
+            if self._process.poll() is not None:
+                self._finish("failed")
+                return
+            try:
+                status = self._api("/api/v1/auth/account/status", timeout=2)
+            except (HTTPError, URLError, OSError, ValueError):
+                continue
+            if status.get("authenticated") is True:
+                self._finish("completed")
+                return
+            if isinstance(status.get("loginError"), str) and status["loginError"]:
+                self._finish("failed")
+                return
+        self._finish("failed")
+
+    def close(self):
+        """Release a live login server and report its session as failed."""
+        with self._condition:
+            if self._state in ("starting", "waiting"):
+                self._state = "failed"
+                self._condition.notify_all()
+        self._stop()
+
+    def snapshot(self):
+        """Return only the lifecycle state and the URL while browser login is pending."""
+        with self._condition:
+            result = {"state": self._state}
+            if self._state == "waiting" and self._url:
+                result["url"] = self._url
+            return result
+
+
+class WorkBuddyLoginManager:
+    """Retain browser-login sessions keyed by configured WorkBuddy Agent ID."""
+
+    def __init__(self, settings, timeout=300):
+        self.settings = settings
+        self.timeout = timeout
+        self._guard = threading.Lock()
+        self._sessions = {}
+
+    def start(self, key):
+        """Start a browser login or reuse the active WorkBuddy authorization session."""
+        shared, local, _, _ = self.settings.read()
+        entry = shared.get("agents", {}).get(key)
+        if entry is None:
+            raise AIError("entry_missing", "The configured Agent does not exist.", 404)
+        if entry.get("adapter") != "workbuddy":
+            raise AIError("login_unsupported",
+                          "This Agent does not support browser authorization.", 400)
+        if not entry.get("enabled", True):
+            raise AIError("entry_disabled", "Enable the Agent before authorizing.", 409)
+        executable = workbuddy_path(local.get("agents", {}).get(key, {}).get("executable"))
+        if not executable or not Path(executable).is_file():
+            raise AIError("executable_missing", "The WorkBuddy CLI executable was not found.", 409)
+        if launch_environment(executable).get("CODEBUDDY_FORCE_LITE_WB_BUNDLE"):
+            raise AIError(
+                "login_unavailable",
+                "The bundled WorkBuddy CLI cannot complete browser authorization. Install the standalone CodeBuddy CLI.",
+                409,
+            )
+        with self._guard:
+            current = self._sessions.get(key)
+            if not (current is not None and current.executable == executable
+                    and current.snapshot()["state"] in ("starting", "waiting")):
+                if current is not None:
+                    current.close()
+                current = _WorkBuddyLoginSession(executable, self.timeout)
+                self._sessions[key] = current
+        return current.prepare()
+
+    def status(self, key):
+        """Report the active or most recently finished login for one Agent."""
+        with self._guard:
+            current = self._sessions.get(key)
+        return current.snapshot() if current is not None else {"state": "idle"}
 
 
 class WorkBuddyEvents(CodexEvents):
@@ -122,19 +347,20 @@ class WorkBuddyAdapter:
         """Verify the executable and the CLI options required for task isolation."""
         if not entry.get("enabled", True):
             return ProbeResult("disabled", "disabled")
-        if os.name != "posix":
-            return ProbeResult("unknown", "unsupported_platform")
         executable = workbuddy_path(local.get("executable"))
         if not executable or not Path(executable).is_file():
             return ProbeResult("unavailable", "executable_missing")
         try:
             env = dict(os.environ)
             env.update(launch_environment(executable))
-            code, output = run_command([executable, "--version"], root, 8, env=env)
+            probe_timeout = 15 if os.name == "nt" else 8
+            code, output = run_command(
+                [*workbuddy_command(executable), "--version"], root, probe_timeout, env=env)
             version = output.strip()
             if code or not version or len(version) > 128:
                 return ProbeResult("unavailable", "unexpected_executable")
-            code, help_text = run_command([executable, "--help"], root, 8, env=env)
+            code, help_text = run_command(
+                [*workbuddy_command(executable), "--help"], root, probe_timeout, env=env)
             if code or any(flag not in help_text for flag in REQUIRED_FLAGS):
                 return ProbeResult("unavailable", "unsupported_cli", version)
             return ProbeResult("available", "installation_checked", version)
@@ -179,17 +405,21 @@ class WorkBuddyAdapter:
                         + json.dumps(schema), encoding="utf-8")
         settings = {"disableAllHooks": True}
         qualified = "mcp__casebook_diagnostic__" + tool
-        argv = [executable, "--print", "--output-format", "stream-json",
-                "--tools", "" if tool_free else f"{qualified},NoDefer({qualified})",
-                "--disallowedTools", DENIED_TOOLS,
-                "--setting-sources", "", "--settings", json.dumps(settings),
-                "--strict-mcp-config", "--mcp-config", str(config), "--permission-mode", "dontAsk",
-                "--no-session-persistence", "--max-turns", "200" if batch else "30"]
+        argv = workbuddy_command(executable) + [
+            "--print", "--output-format", "stream-json",
+            "--tools", "" if tool_free else f"{qualified},NoDefer({qualified})",
+            "--disallowedTools", DENIED_TOOLS,
+            "--setting-sources", "", "--settings", json.dumps(settings),
+            "--strict-mcp-config", "--mcp-config", str(config), "--permission-mode", "dontAsk",
+            "--no-session-persistence", "--max-turns", "200" if batch else "30",
+        ]
         if not tool_free:
             argv.extend(["--allowedTools", qualified, "--append-system-prompt",
                          f"The only available tool is {qualified}. Call it by this exact qualified name."])
-        keys = ("HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY",
-                "ALL_PROXY", "NO_PROXY")
+        keys = ("HOME", "USER", "USERNAME", "USERPROFILE", "PATH", "PATHEXT", "TMPDIR", "TEMP", "TMP",
+                "SYSTEMROOT", "WINDIR", "COMSPEC", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+                "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
+                "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR")
         env = {key: os.environ[key] for key in keys if key in os.environ}
         env.update(launch_environment(executable))
         env.update(environment)

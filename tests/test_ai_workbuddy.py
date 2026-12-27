@@ -5,14 +5,37 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 from casebook.ai.adapters import AGENTS, CodexAdapter
 from casebook.ai.case_execution import CaseExecution
+from casebook.ai.config import SettingsStore
 from casebook.ai.contracts import AIError, ProbeResult, validate_shared
-from casebook.ai.probes import agent_path, workbuddy_path
-from casebook.ai.workbuddy import WorkBuddyAdapter, WorkBuddyEvents, REQUIRED_FLAGS, launch_environment
+from casebook.ai.probes import agent_path, workbuddy_command, workbuddy_path
+from casebook.ai.workbuddy import (
+    WorkBuddyAdapter, WorkBuddyEvents, WorkBuddyLoginManager, REQUIRED_FLAGS,
+    _authorization_url, launch_environment,
+)
+
+
+class _FakeProcess:
+    def __init__(self):
+        self.returncode = None
+        self.pid = 12345
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
+
+    def terminate(self):
+        self.returncode = -15
 
 
 class WorkBuddyTests(unittest.TestCase):
@@ -45,10 +68,11 @@ class WorkBuddyTests(unittest.TestCase):
         bundle = self.root / "cli/dist/codebuddy-lite-wb.mjs"
         bundle.parent.mkdir(parents=True)
         bundle.touch()
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {}, clear=True), \
+                patch("casebook.ai.workbuddy.Path.home", return_value=self.root):
             env = launch_environment(executable)
             self.assertEqual(env["CODEBUDDY_FORCE_LITE_WB_BUNDLE"], "1")
-            self.assertEqual(env["CODEBUDDY_CONFIG_DIR"], str(Path.home() / ".workbuddy"))
+            self.assertEqual(env["CODEBUDDY_CONFIG_DIR"], str(self.root / ".workbuddy"))
             self.assertEqual(launch_environment("/standalone/codebuddy"), {})
         with patch.dict(os.environ, {"WORKBUDDY_CONFIG_DIR": "/custom/config"}):
             self.assertEqual(launch_environment(executable)["CODEBUDDY_CONFIG_DIR"], "/custom/config")
@@ -67,6 +91,21 @@ class WorkBuddyTests(unittest.TestCase):
                 patch("pathlib.Path.is_file", is_file):
             self.assertEqual(workbuddy_path(), str(binary))
 
+    @unittest.skipUnless(os.name == "nt", "Windows WorkBuddy desktop install layout")
+    def test_resolves_windows_desktop_cli_and_runs_bundled_script_with_node(self):
+        program_files = self.root / "Program Files"
+        binary = program_files / "WorkBuddy/versions/5.13.2/resources/app.asar.unpacked/cli/bin/codebuddy"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/usr/bin/env node\n", encoding="utf-8")
+        node = self.root / ".workbuddy/binaries/node/versions/22.23.4-6/node.exe"
+        node.parent.mkdir(parents=True)
+        node.write_bytes(b"")
+        with patch.dict(os.environ, {"PROGRAMFILES": str(program_files)}, clear=True), \
+                patch("casebook.ai.probes.shutil.which", return_value=None), \
+                patch("casebook.ai.probes.Path.home", return_value=self.root):
+            self.assertEqual(workbuddy_path(), str(binary))
+            self.assertEqual(workbuddy_command(str(binary)), [str(node), str(binary)])
+
     def test_probe_requires_isolation_flags(self):
         with patch("casebook.ai.workbuddy.workbuddy_path", return_value=sys.executable), \
                 patch("casebook.ai.workbuddy.run_command", side_effect=[(0, "2.181.0"), (0, " ".join(REQUIRED_FLAGS))]):
@@ -77,6 +116,71 @@ class WorkBuddyTests(unittest.TestCase):
         self.assertEqual(self.adapter.probe(self.root, {"enabled": False}, {}).state, "disabled")
         with patch("casebook.ai.workbuddy.workbuddy_path", return_value=None):
             self.assertEqual(self.adapter.probe(self.root, {}, {}).code, "executable_missing")
+
+    def test_browser_login_url_is_limited_to_workbuddy_domains(self):
+        url = "https://copilot.tencent.com/login?platform=CLI&state=fixture"
+        self.assertEqual(_authorization_url(url), url)
+        self.assertIsNone(_authorization_url("https://example.com/login"))
+        self.assertIsNone(_authorization_url("http://copilot.tencent.com/login"))
+
+    def test_browser_login_starts_local_gateway_and_reports_completion(self):
+        binary = self.root / "codebuddy.cmd"
+        binary.write_bytes(b"")
+        store = SettingsStore(self.root)
+        store.update(store.public()["revision"], {
+            "agents": {"workbuddy-local": {"adapter": "workbuddy", "enabled": True}},
+        })
+        manager = WorkBuddyLoginManager(store)
+        process = _FakeProcess()
+        url = "https://copilot.tencent.com/login?platform=CLI&state=fixture"
+        authenticated = False
+        calls = []
+
+        def api(port, secret, path, payload=None, timeout=3):
+            calls.append((path, payload))
+            if path == "/api/v1/auth/account/status":
+                return {"authenticated": authenticated}
+            if path == "/api/v1/auth/account/login":
+                return {"success": True, "authUrl": url}
+            raise AssertionError(path)
+
+        def stop(active):
+            active.returncode = -15
+
+        with patch("casebook.ai.workbuddy.workbuddy_path", return_value=str(binary)), \
+                patch("casebook.ai.workbuddy.subprocess.Popen", return_value=process) as popen, \
+                patch("casebook.ai.workbuddy._login_api", side_effect=api), \
+                patch("casebook.ai.workbuddy._terminate_command", side_effect=stop):
+            self.assertEqual(manager.start("workbuddy-local"), {"state": "waiting", "url": url})
+            self.assertEqual(calls[-1], ("/api/v1/auth/account/login", {"method": "internal"}))
+            secret = popen.call_args.kwargs["env"]["CODEBUDDY_GATEWAY_PASSWORD"]
+            self.assertGreaterEqual(len(secret), 16)
+            self.assertIn("--serve", popen.call_args.args[0])
+            self.assertIn("--auth", popen.call_args.args[0])
+            authenticated = True
+            deadline = time.monotonic() + 3
+            while manager.status("workbuddy-local")["state"] == "waiting" and time.monotonic() < deadline:
+                time.sleep(.02)
+            self.assertEqual(manager.status("workbuddy-local"), {"state": "completed"})
+            self.assertIsNotNone(process.returncode)
+
+    def test_bundled_cli_directs_users_to_standalone_login(self):
+        binary = self.root / "bundle/bin/codebuddy"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/usr/bin/env node\n")
+        bundle = self.root / "bundle/dist/codebuddy-lite-wb.mjs"
+        bundle.parent.mkdir(parents=True)
+        bundle.touch()
+        store = SettingsStore(self.root)
+        store.update(store.public()["revision"], {
+            "agents": {"workbuddy-local": {"adapter": "workbuddy", "enabled": True}},
+        })
+        manager = WorkBuddyLoginManager(store)
+        with patch("casebook.ai.workbuddy.workbuddy_path", return_value=str(binary)), \
+                patch("casebook.ai.workbuddy.Path.home", return_value=self.root), \
+                self.assertRaises(AIError) as error:
+            manager.start("workbuddy-local")
+        self.assertEqual(error.exception.code, "login_unavailable")
 
     def test_gateway_modes_and_process_isolation(self):
         for mode, module, tool in (({}, "stdio_bridge", "run_registered_operation"),
@@ -103,6 +207,26 @@ class WorkBuddyTests(unittest.TestCase):
                     return 0, ""
                 with patch.dict(os.environ, {"CODEBUDDY_IS_SANDBOX": "1"}):
                     self.assertEqual(self.execute(run, lease_fd=42, **mode), {"ok": True})
+
+    def test_execute_preserves_windows_runtime_environment(self):
+        values = {
+            "USERPROFILE": r"C:\Users\tester",
+            "APPDATA": r"C:\Users\tester\AppData\Roaming",
+            "LOCALAPPDATA": r"C:\Users\tester\AppData\Local",
+            "SYSTEMROOT": r"C:\Windows",
+            "TEMP": r"C:\Users\tester\AppData\Local\Temp",
+            "PATHEXT": ".EXE;.CMD",
+            "NODE_EXTRA_CA_CERTS": r"C:\certificates\ca.pem",
+        }
+
+        def run(argv, directory, timeout, **kwargs):
+            for key, value in values.items():
+                self.assertEqual(kwargs["env"][key], value)
+            kwargs["on_stdout"](self.terminal({"ok": True}))
+            return 0, ""
+
+        with patch.dict(os.environ, values, clear=True):
+            self.assertEqual(self.execute(run, tool_free=True), {"ok": True})
 
     def test_tool_free_sessions_expose_no_gateway(self):
         def run(argv, directory, timeout, **kwargs):

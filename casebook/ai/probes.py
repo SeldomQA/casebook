@@ -238,7 +238,41 @@ def workbuddy_path(override=None):
         executable = folder / bundle
         if executable.is_file() and os.access(executable, os.X_OK):
             return str(executable)
+    if os.name == "nt":
+        roots = []
+        for key in ("PROGRAMFILES", "PROGRAMW6432", "PROGRAMFILES(X86)"):
+            if os.environ.get(key):
+                roots.append(Path(os.environ[key]) / "WorkBuddy")
+        if os.environ.get("LOCALAPPDATA"):
+            roots.append(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "WorkBuddy")
+        for root in dict.fromkeys(roots):
+            bases = [root, *sorted(root.glob("versions/*"), reverse=True)]
+            for base in bases:
+                executable = base / "resources/app.asar.unpacked/cli/bin/codebuddy"
+                if executable.is_file():
+                    return str(executable)
     return None
+
+
+def workbuddy_command(executable):
+    """Return the command prefix for a WorkBuddy CLI, adding Node for bundled scripts on Windows."""
+    path = Path(executable)
+    if os.name == "nt" and path.is_file():
+        try:
+            with path.open("rb") as handle:
+                head = handle.read(160)
+        except OSError:
+            head = b""
+        script = path.suffix.lower() in (".js", ".mjs", ".cjs") or (
+            not path.suffix and head.startswith(b"#!") and b"node" in head.lower())
+        if script:
+            versions = Path.home() / ".workbuddy" / "binaries" / "node" / "versions"
+            node = os.environ.get("WORKBUDDY_NODE") or next(
+                (str(path) for path in sorted(versions.glob("*/node.exe"), reverse=True)), None
+            ) or shutil.which("node")
+            if node:
+                return [node, str(path)]
+    return [executable]
 
 
 def agent_path(adapter, override=None):
