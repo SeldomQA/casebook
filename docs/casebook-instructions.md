@@ -180,6 +180,72 @@ contexts:
 
 上下文使用 UTF-8 Markdown / 文本文件，读取有大小上限；一个用例任务的资料总量最多 128 KiB。批次会再去重，合并清单最多 1 MiB。背景、规则与环境说明应适量共享，具体断言保留在用例中。
 
+### 执行 Agent 状态与操作
+
+打开 **AI 配置 → 执行 Agent**，每个已启用的 Agent 都会显示自己的检测结果。新增时选择 CLI，Casebook 自动建议名称和项目内唯一的标识，例如 `qoder-cn-local`。标识可以自定义，以小写字母开头，最多 64 位，仅使用小写字母、数字、下划线和短横线。保存后标识固定。
+
+| Agent 状态 | 界面提示 | 操作按钮 |
+| --- | --- | --- |
+| 未安装 | 🔴 未检测到 CLI | 下载安装、指定路径 |
+| 已安装，未登录 | 🟠 等待登录授权 | 登录授权 |
+| 已安装，版本不兼容 | 🟠 版本过低 | 查看升级方式 |
+| 已登录，额度不足 | 🟠 使用额度不足 | 查看额度 |
+| 网络异常 | 🔴 连接失败 | 重新检测 |
+| 正常可用 | 🟢 已连通 | 重新检测 |
+| 已停用 | ⚪ 已停用 | 启用 |
+
+- **检测**　检测期间显示“正在检查…”。先验证可执行文件和所需参数，再在临时目录发起一次禁用工具的真实请求，收到预期回复才显示“已连通”。请求可能消耗额度。成功结果缓存 120 秒，失败结果缓存 45 秒，点击“重新检测”可刷新。停用项不发起请求。
+- **安装与升级**　点击按钮查看官方说明或复制安装命令。Casebook 不会自动下载安装或弹出授权页。找不到 CLI、文件不可执行或程序不匹配时均可指定本机绝对路径。路径只写入 `.casebook/ai-local.yaml`，清空后恢复自动查找。版本是否兼容取决于所需的 CLI 参数。
+- **授权与额度**　点击“登录授权”复制命令，在本机终端执行并按 CLI 提示完成授权。登录凭据由 CLI 管理。仅在服务明确返回额度不足时显示额度提示，“查看额度”提供对应账号的查询入口或命令。处理后在弹窗中点“重新检测”。
+- **连接失败**　超时、网络不可达、回复格式异常及其他未识别错误均归入此项。将鼠标悬停在状态上可查看版本和检测代码。
+
+### Qoder 和 WorkBuddy 配置
+
+只使用国内版时，选择 `qoder-cn`，自动查找 `qoderclicn` 或 `qodercn`，也可设置 `QODER_CN_BIN`。已有的 `qoder` 配置仍兼容国内版。
+
+使用 Qoder 时，在 AI 配置中新增 Agent，将 `Agent CLI` 设为 `qoder` 并选为默认 Agent。也可编辑 `.casebook/ai.yaml`：
+
+```yaml
+version: 1
+default_agent: qoder-local
+agents:
+  qoder-local:
+    enabled: true
+    label: Qoder CLI
+    adapter: qoder
+```
+
+保留项目中已有的 contexts、tools 等其他配置。Casebook 自动从 PATH 查找 `qoder`、`qodercli`、`qoderclicn` 或 `qodercn`，也会检查 `~/.local/bin`，并支持启动 Casebook 时设置 `QODER_BIN`。Qoder CN CLI 1.1.111 的安装命令名为 `qoderclicn`。本机路径可在 `.casebook/ai-local.yaml` 中指定：
+
+```yaml
+agents:
+  qoder-local:
+    executable: /absolute/path/to/qoder
+```
+
+先在终端完成 Qoder 登录，再在 AI 配置中检查连通性；也支持环境变量 `QODER_PERSONAL_ACCESS_TOKEN`，不要将令牌写入共享配置。安装检查会核验所需 CLI 参数，旧版缺少隔离参数时会返回 `unsupported_cli`。
+
+Qoder 使用 [headless 模式](https://docs.qoder.com/cli/run-in-scripts) 和 [MCP 工具限制](https://docs.qoder.com/cli/mcp-reference)：关闭内置工具，仅装载当前任务的 Casebook 网关。最终 JSON 由 Casebook 校验，用例结果仍需复核后采纳。
+
+**WorkBuddy 使用独立的 CodeBuddy CLI 执行任务。** 桌面端登录后，Casebook 单独启动的进程仍可能需要授权。按[官方安装说明](https://www.codebuddy.cn/docs/cli/installation)安装 CLI，或按下列方式在本机单独安装并启动它（需要 Node.js 和 npm）。
+
+```bash
+npm install --prefix "$HOME/.local/share/casebook/workbuddy-cli" @tencent-ai/codebuddy-code
+"$HOME/.local/share/casebook/workbuddy-cli/node_modules/.bin/codebuddy"
+```
+
+按账号所属站点完成浏览器授权。已有 `workbuddy-local` 时直接沿用。首次配置可在 AI 配置中新增 Agent，标识填 `workbuddy-local`，名称填 `WorkBuddy`，类型选 `workbuddy`，勾选默认 Agent。
+
+Casebook 优先自动查找独立 CLI，再尝试桌面端随附版本。也可以通过“编辑”或项目的 `.casebook/ai-local.yaml` 为这个标识指定独立 CLI 的绝对路径。请把示例中的用户名换成本机用户名，保留其他配置。
+
+```yaml
+agents:
+  workbuddy-local:
+    executable: /Users/你的用户名/.local/share/casebook/workbuddy-cli/node_modules/.bin/codebuddy
+```
+
+重新打开 AI 配置，若仍显示上次的失败结果，点击对应操作中的“重新检测”。本机路径优先于 `WORKBUDDY_BIN` 和自动发现的桌面随附 CLI。独立 CLI 使用自己的登录状态，任务上下文和决策由 CLI 管理。Casebook 关闭内置工具，只提供当前任务的 MCP 网关，并独立核对工具回执。
+
 ### Codex 与 ego lite 检测
 
 Codex 需要已经能在本机正常调用并完成登录。安装检查确认版本和所需 CLI 能力；连接检查会请求固定响应，不执行业务用例。

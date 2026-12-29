@@ -19,7 +19,7 @@ AI Agent 负责理解需求、设计和维护用例，也可以在执行阶段�
 当前能力需要区分两个阶段：
 
 - **编写用例**：在测试工程中使用能够读写文件的 AI Agent，按工程内的技能和 Schema 生成、补充或重构 YAML。
-- **内置 AI 执行**：当前接入本机 **Codex CLI**，由 Casebook 提供任务和工具桥；浏览器场景使用 **ego lite**，其他场景可绑定已登记的本机回环 HTTP 操作或 pytest 执行器。
+- **内置 AI 执行**：支持本机 **Codex CLI**、**Qoder CLI** 和 **WorkBuddy Code CLI**，由 Casebook 提供任务和工具桥；浏览器场景使用 **ego lite**，其他场景可绑定已登记的本机回环 HTTP 操作或 pytest 执行器。
 
 Casebook 会参与执行能力的接入和控制。Agent 在本次配置的范围与能力内决定如何检查；不依赖它任意调用本机已安装的其他技能或 MCP 服务。
 
@@ -52,7 +52,7 @@ python -m pip install -e .
 casebook --version
 ```
 
-Python 要求为 3.10 或以上。普通评审、编辑、导出和报告不需要 Agent；使用内置 AI 执行还需要可工作的 Agent CLI，以及相应的浏览器或工具。
+Python 要求为 3.10 或以上。普通评审、编辑、导出和报告不需要 Agent；使用内置 AI 执行还需要可工作的 Codex CLI、Qoder CLI 或 WorkBuddy Code CLI，以及相应的浏览器或工具。当前 AI 执行的进程锁依赖 POSIX 环境。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -120,7 +120,9 @@ casebook serve
 
 **人工执行**：在结果下拉框选择状态，展开后填写实际结果、备注、缺陷和截图。人工修改执行记录后，来源标签更新为 `Manual`（中文为“人工”）。
 
-**AI 执行**：先打开左侧的 `AI settings`（AI 配置），确认 Codex 和所需执行能力已连通。初始化的 `.casebook/ai.yaml` 已关联 TodoMVC 用例、需求资料和浏览器目标。
+**AI 执行**：先打开左侧的 `AI settings`（AI 配置），选择 Codex、Qoder 或 WorkBuddy 作为默认 Agent，并确认 Agent 和所需执行能力已连通。初始化的 `.casebook/ai.yaml` 已关联 TodoMVC 用例、需求资料和浏览器目标。
+
+相关说明见[Qoder 和 WorkBuddy 配置](./docs/casebook-instructions.md#qoder-和-workbuddy-配置)和[执行 Agent 状态与操作](./docs/casebook-instructions.md#执行-agent-状态与操作)。
 
 1. 勾选需要执行的用例；`Select all` / “全选”针对当前筛选可见的用例。
 2. 点击 `AI execution` / “AI执行”，查看范围和共享资料预览后启动。
