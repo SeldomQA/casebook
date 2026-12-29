@@ -1,3 +1,12 @@
+## 1.1.0（2026-12-29）
+
+- 新增：AI 用例执行支持 Qoder、Qoder 国内版和 WorkBuddy，可在「AI 配置」中选择默认执行 Agent。WorkBuddy 通过 CodeBuddy CLI 执行任务。
+- 新增：支持为每个 Agent 指定本机 CLI 路径，保存在 `.casebook/ai-local.yaml`，清空后恢复自动查找。
+- 新增：Qoder 和 WorkBuddy 支持从工作台打开浏览器授权链接，授权完成后自动重新检测连接。
+- 优化：「执行 Agent」按检测结果提供安装、登录、升级、查看额度等操作。点击「重新检测」可跳过缓存，立即刷新连接状态。
+- 修复：解决 Windows 下 AI 执行和配置保存的文件锁问题，修复 ego lite 连接检测、Qoder 和 WorkBuddy CLI 查找与启动异常。
+- 文档：将执行 Agent 状态说明及 Qoder、WorkBuddy 配置示例集中到[使用说明](./docs/casebook-instructions.md#ai-配置)。
+
 ## 1.0.0（2026-12-09）
 
 - 新增：基于 Codex CLI 的 AI 用例执行，支持批次共享需求上下文，由 Agent 自主安排执行顺序、准备测试数据并逐条返回结果。
